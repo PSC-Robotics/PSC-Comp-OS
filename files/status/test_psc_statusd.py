@@ -92,11 +92,42 @@ def test_flash_only_happens_on_plugging_in(status):
     assert status.comp_usb_flash_until == until
 
 
-def test_removing_the_stick_returns_to_normal(status):
+def test_removing_the_stick_flashes_orange_for_10_seconds_then_returns_to_normal(status):
     plug_in_competition_usb(status)
     status.handle(statusd.ASTDISKD_TOPIC, message(disks={}))
     status.handle(statusd.ASTMETAD_TOPIC, message(metadata={"mode": "DEV"}))
+    now = time.monotonic()
+    assert status.pattern(now) == statusd.COMP_USB_REMOVED
+    assert status.pattern(now + 9.9) == statusd.COMP_USB_REMOVED
+    assert status.pattern(now + 10.1) == statusd.NO_USB
+
+
+def test_removing_the_stick_during_the_yellow_flash_shows_orange(status):
+    plug_in_competition_usb(status)
+    status.handle(statusd.ASTDISKD_TOPIC, message(disks={}))
+    assert status.pattern() == statusd.COMP_USB_REMOVED
+
+
+def test_plugging_in_during_the_orange_flash_shows_yellow(status):
+    plug_in_competition_usb(status)
+    status.handle(statusd.ASTDISKD_TOPIC, message(disks={}))
+    status.handle(statusd.ASTDISKD_TOPIC, message(disks={"b": "/media/comp2"}))
+    now = time.monotonic()
+    assert status.pattern(now) == statusd.COMP_USB
+    assert status.pattern(now + 5.1) == statusd.NO_USB  # no orange after the yellow
+
+
+def test_removing_one_of_two_competition_usbs_doesnt_flash_orange(status):
+    status.handle(statusd.ASTDISKD_TOPIC, message(disks={"a": "/media/comp", "b": "/media/comp2"}))
+    status.handle(statusd.ASTDISKD_TOPIC, message(disks={"a": "/media/comp"}))
     assert status.pattern(after_flash()) == statusd.NO_USB
+    assert status.comp_usb_removed_flash_until == 0.0
+
+
+def test_removing_a_code_usb_doesnt_flash_orange(status):
+    status.handle(statusd.ASTDISKD_TOPIC, message(disks={"b": "/media/code"}))
+    status.handle(statusd.ASTDISKD_TOPIC, message(disks={}))
+    assert status.pattern() == statusd.NO_USB
 
 
 def test_code_usb_isnt_a_competition_usb(status):
@@ -212,9 +243,9 @@ def test_competition_usb_can_turn_the_battery_alarm_off(tmp_path):
     robot = statusd.RobotStatus()
     robot.handle(statusd.ASTDISKD_TOPIC, json.dumps({"disks": {"a": str(comp)}}).encode())
     assert robot.battery_alarm_bypassed
-    # Removed: it stays as the last competition USB set it, like competition mode
+    # Removed: the alarm is back on
     robot.handle(statusd.ASTDISKD_TOPIC, json.dumps({"disks": {}}).encode())
-    assert robot.battery_alarm_bypassed
+    assert not robot.battery_alarm_bypassed
     # A new competition USB sets it again
     second = tmp_path / "comp2"
     second.mkdir()

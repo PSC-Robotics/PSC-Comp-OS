@@ -11,7 +11,9 @@ by robot code through robot.buzzer.
     Waiting for start        green, pulsing slowly (dim)
     Same, competition mode   yellow, pulsing slowly (dim)
     Competition USB plugged
-      in, or no code USB yet yellow, flashing rapidly
+      in (5 seconds)         yellow, flashing rapidly
+    Competition USB removed
+      (10 seconds)           orange, flashing rapidly
     Code running             green
     Code finished            white (dim)
     Code crashed             red, flashing
@@ -93,9 +95,11 @@ DEFAULT_SWITCHES = {"camera_noise_fix": False}
 TICK = 0.05
 FLASH_PERIOD = 1.0
 RAPID_FLASH_PERIOD = 0.2
-# How long the rapid yellow flash shows that a competition USB was plugged in. Then
-# the LED shows the robot's state as usual.
+# How long the rapid yellow flash shows that a competition USB was plugged in, and
+# the rapid orange flash that it was removed (ending competition mode). Then the LED
+# shows the robot's state as usual.
 COMP_USB_FLASH_SECONDS = 5.0
+COMP_USB_REMOVED_FLASH_SECONDS = 10.0
 PULSE_PERIOD = 2.5
 PULSE_FLOOR = 0.08  # a pulse's dimmest point, so the LED never looks off
 
@@ -128,6 +132,7 @@ READY = LedPattern((60, 60, 60))
 WAITING_FOR_START = LedPattern((0, 140, 0), "pulse")
 COMP_WAITING_FOR_START = LedPattern((140, 95, 0), "pulse")
 COMP_USB = LedPattern((255, 170, 0), "rapid")
+COMP_USB_REMOVED = LedPattern((255, 50, 0), "rapid")
 RUNNING = LedPattern((0, 255, 0))
 CRASHED = LedPattern((255, 0, 0), "flash")
 LOW_BATTERY = LedPattern((255, 0, 0), "rapid")  # on every LED in the chain
@@ -183,10 +188,10 @@ class RobotStatus:
         self.comp_usb_present = False
         self._comp_usbs: set[str] = set()
         # A competition USB's "battery_alarm_enabled": false turns the low battery
-        # alarm off (no beeps, red LEDs or stopping code). Like competition mode, it
-        # lasts until the robot restarts, or a new competition USB changes it.
+        # alarm off (no beeps, red LEDs or stopping code) while it's plugged in.
         self.battery_alarm_bypassed = False
         self.comp_usb_flash_until = 0.0
+        self.comp_usb_removed_flash_until = 0.0
         self.competition_mode = False
         self._lock = threading.Lock()
         self.connected = False
@@ -200,8 +205,14 @@ class RobotStatus:
         paths = disks.values() if isinstance(disks, dict) else ()
         comp_usbs = {str(path) for path in paths if self._is_comp_usb(str(path))}
         if comp_usbs - self._comp_usbs:
-            # A competition USB was plugged in: flash, and use its settings.
+            # A competition USB was plugged in: flash yellow.
             self.comp_usb_flash_until = now + COMP_USB_FLASH_SECONDS
+            self.comp_usb_removed_flash_until = 0.0
+        elif self._comp_usbs and not comp_usbs:
+            # The last competition USB was removed, ending competition mode: flash orange.
+            self.comp_usb_flash_until = 0.0
+            self.comp_usb_removed_flash_until = now + COMP_USB_REMOVED_FLASH_SECONDS
+        if comp_usbs != self._comp_usbs:
             bypassed = any(not self._comp_usb_flag(path, "battery_alarm_enabled") for path in comp_usbs)
             if bypassed != self.battery_alarm_bypassed:
                 print(f"Competition USB: low battery alarm {'off' if bypassed else 'on'}", flush=True)
@@ -263,9 +274,12 @@ class RobotStatus:
         with self._lock:
             if not (self.connected and self.astprocd_running):
                 return BOOTING
-            # Plugging in a competition USB always shows, whatever the robot is doing.
+            # Plugging in or removing a competition USB always shows, whatever the
+            # robot is doing.
             if now < self.comp_usb_flash_until:
                 return COMP_USB
+            if now < self.comp_usb_removed_flash_until:
+                return COMP_USB_REMOVED
             if self.code_status == "code_crashed":
                 return CRASHED
             if self.code_status in ("code_starting", "code_running"):

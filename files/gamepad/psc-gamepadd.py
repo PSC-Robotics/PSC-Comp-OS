@@ -113,18 +113,14 @@ def display_name(device: dict, address: str) -> str:
     return address
 
 
-def competition_bluetooth_enabled(mount_paths: list[str]) -> tuple[bool, str] | None:
-    """
-    Read "bluetooth_enabled" from any competition (metadata) USB that is plugged in,
-    as (enabled, the USB's path); None if no competition USB is plugged in.
-    """
+def competition_bluetooth_enabled(mount_paths: list[str]) -> tuple[bool, str]:
+    """Read "bluetooth_enabled" from any competition (metadata) USB that is plugged in."""
     try:
         from astoria.common.disks import DiskType, DiskTypeCalculator
         calculator = DiskTypeCalculator("robot.py")
     except Exception:
         LOGGER.exception("Can't load Astoria's disk types; assuming no competition USB")
-        return None
-    found: tuple[bool, str] | None = None
+        return True, ""
     for mount_path in mount_paths:
         path = Path(mount_path)
         try:
@@ -139,8 +135,7 @@ def competition_bluetooth_enabled(mount_paths: list[str]) -> tuple[bool, str] | 
             value = value.strip().lower() not in ("false", "0", "no", "off")
         if value is False or value == 0:
             return False, mount_path
-        found = (True, mount_path)
-    return found
+    return True, ""
 
 
 class Agent(ServiceInterface):
@@ -462,13 +457,7 @@ class GamepadService:
 
     # ------------------------------------------------------------- competition USB
     def disks_changed(self, mounts: list[str]) -> None:
-        found = competition_bluetooth_enabled(mounts)
-        if found is None:
-            # No competition USB now. Competition mode lasts until the robot restarts
-            # (astmetad keeps it), so a removed USB's setting stays, and only a new
-            # competition USB changes it.
-            return
-        enabled, mount_path = found
+        enabled, mount_path = competition_bluetooth_enabled(mounts)
         if self.blocked != (not enabled):
             LOGGER.info("Competition USB: Bluetooth switched off" if not enabled
                         else "Bluetooth allowed again")
