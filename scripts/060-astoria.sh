@@ -32,6 +32,11 @@ python_bin="$(echo /home/$(id -un 1000)/.pyenv/versions/*/bin/python)"
 astwifid_py="$("$python_bin" -c 'import astoria.astwifid as m; print(m.__file__)')"
 "$python_bin" /tmp/packer/astoria/patch_astwifid.py "$astwifid_py"
 grep -q "_hotspot_band" "$astwifid_py"
+# Competition mode lasts until the robot restarts: removing the competition USB
+# doesn't end it, and a new competition USB replaces it (see patch_astmetad.py).
+astmetad_py="$("$python_bin" -c 'import astoria.astmetad.metadata_manager as m; print(m.__file__)')"
+"$python_bin" /tmp/packer/astoria/patch_astmetad.py "$astmetad_py"
+grep -q "PSC Robotics: competition mode" "$astmetad_py"
 # Per-robot settings, on the boot partition so they can be edited from any computer.
 install -o root -g root -m 644 /tmp/packer/astoria/psc-robot.txt /boot/psc-robot.txt
 

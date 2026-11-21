@@ -35,8 +35,8 @@ Pins, LED polarity, the LED chain, buzzer type, volume and sounds are set in
 
 The web UI's settings scale the buzzer's volume and the LEDs' brightness, from 0 to
 100% of those values. They're saved in /var/lib/psc/settings.json and applied at
-once. A competition USB (competition mode) puts both back to 100% and locks them,
-until it's removed. The same file holds on/off settings for other services (stuck
+once. Competition mode (from a competition USB) puts both back to 100% and locks
+them, until the robot restarts. The same file holds on/off settings for other services (stuck
 camera recovery), which competition mode leaves alone.
 
 The battery is read from an ADS1115 on the HAT (I2C 0x48, AIN0, through a divider)
@@ -93,9 +93,9 @@ DEFAULT_SWITCHES = {"camera_noise_fix": False}
 TICK = 0.05
 FLASH_PERIOD = 1.0
 RAPID_FLASH_PERIOD = 0.2
-# How long the rapid flash shows that a competition USB was plugged in, when the LED
-# then has something else to show.
-COMP_USB_FLASH_SECONDS = 3.0
+# How long the rapid yellow flash shows that a competition USB was plugged in. Then
+# the LED shows the robot's state as usual.
+COMP_USB_FLASH_SECONDS = 5.0
 PULSE_PERIOD = 2.5
 PULSE_FLOOR = 0.08  # a pulse's dimmest point, so the LED never looks off
 
@@ -181,8 +181,10 @@ class RobotStatus:
         self._is_comp_usb = is_comp_usb
         self._comp_usb_flag = comp_usb_flag
         self.comp_usb_present = False
+        self._comp_usbs: set[str] = set()
         # A competition USB's "battery_alarm_enabled": false turns the low battery
-        # alarm off (no beeps, red LEDs or stopping code) while it's plugged in.
+        # alarm off (no beeps, red LEDs or stopping code). Like competition mode, it
+        # lasts until the robot restarts, or a new competition USB changes it.
         self.battery_alarm_bypassed = False
         self.comp_usb_flash_until = 0.0
         self.competition_mode = False
@@ -196,15 +198,16 @@ class RobotStatus:
 
     def _update_disks(self, disks: object, now: float) -> None:
         paths = disks.values() if isinstance(disks, dict) else ()
-        comp_usbs = [str(path) for path in paths if self._is_comp_usb(str(path))]
-        present = bool(comp_usbs)
-        bypassed = any(not self._comp_usb_flag(path, "battery_alarm_enabled") for path in comp_usbs)
-        if bypassed != self.battery_alarm_bypassed:
-            print(f"Competition USB: low battery alarm {'off' if bypassed else 'on'}", flush=True)
-        self.battery_alarm_bypassed = bypassed
-        if present and not self.comp_usb_present:
+        comp_usbs = {str(path) for path in paths if self._is_comp_usb(str(path))}
+        if comp_usbs - self._comp_usbs:
+            # A competition USB was plugged in: flash, and use its settings.
             self.comp_usb_flash_until = now + COMP_USB_FLASH_SECONDS
-        self.comp_usb_present = present
+            bypassed = any(not self._comp_usb_flag(path, "battery_alarm_enabled") for path in comp_usbs)
+            if bypassed != self.battery_alarm_bypassed:
+                print(f"Competition USB: low battery alarm {'off' if bypassed else 'on'}", flush=True)
+            self.battery_alarm_bypassed = bypassed
+        self._comp_usbs = comp_usbs
+        self.comp_usb_present = bool(comp_usbs)
 
     def handle(self, topic: str, payload: bytes) -> Sound | None:
         """Update the status from an MQTT message; return a sound to play, if any."""
@@ -270,7 +273,7 @@ class RobotStatus:
                     return RUNNING
                 return COMP_WAITING_FOR_START if self.competition_mode else WAITING_FOR_START
             if not self.usb_present:
-                return COMP_USB if self.comp_usb_present else NO_USB
+                return NO_USB
             # Finished or killed: ready for the next run.
             return READY
 
@@ -1127,7 +1130,7 @@ def main() -> None:
             bypassed = status.battery_alarm_bypassed
             if bypassed:
                 # A competition USB turned the alarm off. It starts afresh (low_seconds
-                # of low readings) if the USB is removed.
+                # of low readings) if a new competition USB turns it back on.
                 alarm.update(None, now)
                 low = False
             else:

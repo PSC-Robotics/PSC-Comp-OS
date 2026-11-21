@@ -962,8 +962,8 @@
 		}
 		if (state.locked) {
 			parts.push(el("div", { class: "notification is-warning is-light" },
-				"A competition USB is plugged in, so these are at their competition levels and can't be changed. ",
-				"Your settings come back when it's removed."));
+				"The robot is in competition mode, so these are at their competition levels and can't be changed. ",
+				"Your settings come back when the robot restarts without a competition USB."));
 		}
 		for (const [name, symbol, label, help] of SLIDERS) {
 			const output = el("output", { class: "psc-setting-value" }, `${state[name]}%`);

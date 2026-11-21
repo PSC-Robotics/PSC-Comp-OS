@@ -1,6 +1,7 @@
 """Tests of the status LED's patterns. Run with pytest; this file isn't installed."""
 import importlib.util
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -44,10 +45,12 @@ def test_no_usb_at_all_is_pink(status):
     assert status.pattern() == statusd.NO_USB
 
 
-def test_competition_usb_flashes_yellow_until_code_arrives(status):
+def test_competition_usb_flashes_yellow_for_5_seconds_then_shows_the_state(status):
     plug_in_competition_usb(status)
-    assert status.pattern() == statusd.COMP_USB
-    assert status.pattern(after_flash()) == statusd.COMP_USB
+    now = time.monotonic()
+    assert status.pattern(now) == statusd.COMP_USB
+    assert status.pattern(now + 4.9) == statusd.COMP_USB
+    assert status.pattern(now + 5.1) == statusd.NO_USB  # no code USB yet
 
 
 def test_waiting_for_start_is_green_in_development(status):
@@ -72,6 +75,14 @@ def test_plugging_in_while_waiting_flashes_first(status):
     plug_in_competition_usb(status)
     assert status.pattern() == statusd.COMP_USB
     assert status.pattern(after_flash()) == statusd.COMP_WAITING_FOR_START
+
+
+def test_a_new_competition_usb_flashes_again(status):
+    plug_in_competition_usb(status)
+    status.comp_usb_flash_until = 0  # the first flash is over
+    status.handle(statusd.ASTDISKD_TOPIC, message(disks={}))
+    status.handle(statusd.ASTDISKD_TOPIC, message(disks={"b": "/media/comp2"}))
+    assert status.pattern() == statusd.COMP_USB
 
 
 def test_flash_only_happens_on_plugging_in(status):
@@ -201,14 +212,19 @@ def test_competition_usb_can_turn_the_battery_alarm_off(tmp_path):
     robot = statusd.RobotStatus()
     robot.handle(statusd.ASTDISKD_TOPIC, json.dumps({"disks": {"a": str(comp)}}).encode())
     assert robot.battery_alarm_bypassed
-    (comp / "astoria.json").write_text('{"mode": "COMP"}')
-    robot.handle(statusd.ASTDISKD_TOPIC, json.dumps({"disks": {"a": str(comp)}}).encode())
+    # Removed: it stays as the last competition USB set it, like competition mode
+    robot.handle(statusd.ASTDISKD_TOPIC, json.dumps({"disks": {}}).encode())
+    assert robot.battery_alarm_bypassed
+    # A new competition USB sets it again
+    second = tmp_path / "comp2"
+    second.mkdir()
+    (second / "astoria.json").write_text('{"mode": "COMP"}')
+    robot.handle(statusd.ASTDISKD_TOPIC, json.dumps({"disks": {"b": str(second)}}).encode())
     assert not robot.battery_alarm_bypassed
+    robot.handle(statusd.ASTDISKD_TOPIC, json.dumps({"disks": {}}).encode())
     (comp / "astoria.json").write_text('{"battery_alarm_enabled": "off"}')
     robot.handle(statusd.ASTDISKD_TOPIC, json.dumps({"disks": {"a": str(comp)}}).encode())
     assert robot.battery_alarm_bypassed
-    robot.handle(statusd.ASTDISKD_TOPIC, json.dumps({"disks": {}}).encode())
-    assert not robot.battery_alarm_bypassed
 
 
 class FakeStrip:
