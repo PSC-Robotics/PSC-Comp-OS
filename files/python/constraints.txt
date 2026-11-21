@@ -1,0 +1,55 @@
+# The exact version of every Python package in the image, so each build installs the
+# same ones. install-packages.sh applies this to every pip install (PIP_CONSTRAINT).
+# Made from py-packages.txt (pip freeze) of the 2026.0.30 build. To update a package,
+# change its line here (and in requirements.txt or libraries.txt if it's listed there),
+# build, and test; or delete the lines to update, build, and copy the new versions
+# from the build's py-packages.txt.
+pip==26.3
+setuptools==84.2.1
+wheel==0.48.0
+april_vision==3.0.0
+astoria==0.11.3
+blinker==1.9.0
+click==8.5.1
+cloudpickle==3.1.2
+contourpy==1.3.3
+cycler==0.12.1
+dbus-next==0.2.3
+debugpy==1.8.22
+Flask==2.3.3
+fonttools==4.68.0
+gmqtt==0.6.16
+itsdangerous==2.2.0
+Jinja2==3.1.6
+joblib==1.6.0
+kchd==0.4.1
+kiwisolver==1.5.1
+MarkupSafe==3.0.4
+matplotlib==3.10.6
+networkx==3.1
+numpy==2.2.6
+opencv-python-headless==4.14.0.94
+packaging==26.3
+paho-mqtt==2.2.0
+pandas==2.3.2
+pillow==11.3.0
+prompt_toolkit==3.0.53
+pyapriltags==3.4.3.1
+pydantic==1.10.27
+pyparsing==3.3.3
+pyquaternion==0.9.9
+pyserial==3.5
+python-dateutil==4.0.0
+pytz==2026.6
+RPi.GPIO==0.7.1
+rpi_ws281x==5.0.0
+rtui==0.1.1
+scikit-learn==1.7.1
+scipy==1.15.3
+shapely==2.1.1
+threadpoolctl==3.8.0
+tomli_w==1.2.0
+typing_extensions==4.16.0
+tzdata==2026.6
+wcwidth==0.9.4
+Werkzeug==3.1.9

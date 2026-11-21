@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import atexit
 import ctypes
+import errno
 import fcntl
 import json
 import math
@@ -461,14 +462,21 @@ BOOT_ID = boot_id()
 
 
 def battery_state(voltage: float | None, low: bool, low_voltage: float, bypassed: bool,
-                  now: float) -> dict:
+                  now: float, problem: tuple[str, str] | None = None) -> dict:
     """
     The psc/battery message. "time" is this boot's monotonic clock (the same for every
     process), with "boot_id", so a reader can tell a reading is current: one left
     retained by a stopped psc-statusd, or from an earlier boot, is out of date.
+    "sensor" is "ok", "off" (turned off in psc-status.toml), or why there's no reading
+    ("missing", "stuck" or "error", explained by "problem").
     """
+    if problem is not None:
+        sensor, message = problem
+    else:
+        sensor, message = ("ok" if voltage is not None else "off"), None
     return {"voltage": None if voltage is None else round(voltage, 3), "low": low,
             "low_voltage": low_voltage, "alarm_bypassed": bypassed,
+            "sensor": sensor, "problem": message,
             "time": round(now, 3), "boot_id": BOOT_ID}
 
 
@@ -929,14 +937,37 @@ def start_event() -> str:
     return json.dumps({"event_name": "start_button", "sender_name": "psc-statusd", "priority": 0})
 
 
-def open_battery(config: dict) -> Ads1115 | None:
+# Linux's "remote I/O error": an I2C device didn't acknowledge (not in every OS's errno)
+EREMOTEIO = getattr(errno, "EREMOTEIO", 121)
+
+
+def battery_problem(error: OSError) -> tuple[str, str]:
+    """
+    Why the battery sensor can't be read, as (kind, message for the web UI):
+    "missing" when nothing answers (no HAT, or no ADS1115 on it), "stuck" when the
+    I2C bus times out (a line held low: a short or a damaged chip on the HAT), or
+    "error" for anything else.
+    """
+    if error.errno == errno.ETIMEDOUT:
+        return "stuck", ("The battery sensor isn't responding: the I2C bus is stuck. "
+                         "Something on the HAT is holding the I2C lines (GPIO 2 or 3) low, "
+                         "such as a short or a damaged chip. Turn the robot off and check the HAT.")
+    if error.errno in (errno.ENXIO, EREMOTEIO, errno.EIO):
+        return "missing", "No battery sensor found on the HAT."
+    if error.errno == errno.ENOENT:
+        return "error", "The battery sensor can't be read: I2C is turned off on this robot."
+    return "error", f"The battery sensor can't be read: {error.strerror or error}."
+
+
+def open_battery(config: dict) -> tuple[Ads1115 | None, tuple[str, str] | None]:
+    """The battery sensor, or None and why it can't be read (None if it's turned off)."""
     battery = config["battery"]
     if not battery["enabled"]:
-        return None
+        return None, None
     try:
-        return Ads1115(battery["bus"], battery["address"], battery["scale"])
-    except OSError:
-        return None
+        return Ads1115(battery["bus"], battery["address"], battery["scale"]), None
+    except OSError as error:
+        return None, battery_problem(error)
 
 
 def main() -> None:
@@ -995,6 +1026,7 @@ def main() -> None:
 
     client.on_connect = on_connect
     client.on_disconnect = on_disconnect
+
     def on_message(client, userdata, msg):
         if msg.topic == MOTORS_TOPIC:
             motors.update(msg.payload)
@@ -1066,21 +1098,29 @@ def main() -> None:
     def watch_battery() -> None:
         """Read the battery each second, publish it, and run the low battery alarm."""
         monitor = None
+        problem: tuple[str, str] | None = None
         next_open = next_publish = next_kill = next_beep = 0.0
         last: dict = {}
         while not stop.is_set():
             now = time.monotonic()
             if monitor is None and battery_config["enabled"] and now >= next_open:
-                monitor = open_battery(config)
+                monitor, found_problem = open_battery(config)
                 next_open = now + 30  # look for it again later, if it isn't there
                 if monitor is not None:
                     print("Battery monitor: ADS1115 found", flush=True)
+                elif found_problem != problem:  # say so once, not every 30 seconds
+                    print(f"Battery monitor: {found_problem[1] if found_problem else 'off'}", flush=True)
+                problem = found_problem
             voltage = None
             if monitor is not None:
                 try:
                     voltage = monitor.read()
+                    problem = None
                 except OSError as error:
                     print(f"Battery monitor stopped responding: {error}", flush=True)
+                    problem = battery_problem(error)
+                    if problem[0] == "missing":  # it was there a moment ago
+                        problem = ("error", "The battery sensor stopped responding. Check the HAT is seated.")
                     monitor.close()
                     monitor = None
             was_low = alarm.low
@@ -1109,8 +1149,8 @@ def main() -> None:
                     client.publish(KILL_TOPIC, kill_request(), qos=1)
                     print("Battery low: stopping robot code", flush=True)
                     next_kill = now + 3
-            state = battery_state(voltage, low, battery_config["low_voltage"], bypassed, now)
-            changed = any(state[key] != last.get(key) for key in ("low", "alarm_bypassed"))
+            state = battery_state(voltage, low, battery_config["low_voltage"], bypassed, now, problem)
+            changed = any(state[key] != last.get(key) for key in ("low", "alarm_bypassed", "sensor"))
             # Each reading (once a second), so robot code and the web UI are never more than
             # a second behind, and sooner when the alarm changes.
             if status.connected and (changed or now >= next_publish):

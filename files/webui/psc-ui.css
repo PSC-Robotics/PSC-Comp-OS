@@ -170,3 +170,8 @@
 .psc-slider { flex: 1; min-width: 0; accent-color: var(--bulma-link); }
 .psc-setting-value { min-width: 3.5em; text-align: right; font-variant-numeric: tabular-nums; }
 #psc-settings .label .material-symbols-outlined { vertical-align: -0.2em; }
+
+/* Calibration preview while robot code runs */
+.psc-preview-paused { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; gap: 6px; color: #c8d3de; background: #0d2438; border-radius: 4px; }
+.psc-preview.is-paused .psc-preview-paused { display: flex; }
+.psc-preview.is-paused img { visibility: hidden; }

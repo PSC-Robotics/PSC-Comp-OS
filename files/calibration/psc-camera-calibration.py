@@ -86,6 +86,7 @@ RECENT_IMPORTS: list[dict[str, object]] = []
 # Set while robot code is running: live streams stop, so the code can use the cameras.
 CODE_RUNNING = threading.Event()
 CODE_RUNNING_MESSAGE = "Robot code is running and may be using the camera. Stop it to see the live view."
+CALIBRATE_CODE_RUNNING_MESSAGE = "Robot code is running and may be using the camera. Stop it to calibrate."
 
 
 def manifest_calibration_locations(root: Path) -> list[str]:
@@ -368,27 +369,38 @@ class CameraFeed:
 
 
 def is_read_only_camera_index(index: int) -> bool:
+    # From sysfs, without opening any camera (robot code may be using them).
     return any(
         camera["index"] == index and camera["read_only"]
-        for camera in cameras()
+        for camera in camera_summary()
     )
 
 
 def cameras() -> list[dict[str, object]]:
+    """
+    List cameras with their resolution, for the calibration dialog. This opens each
+    camera, so while robot code runs (and may be using them) it returns the last
+    list instead, or what sysfs shows, marked "busy".
+    """
     global CAMERA_CACHE
     with LOCK:
         if CAMERA_CACHE is not None and ACTIVE_STREAMS:
             return [dict(camera) for camera in CAMERA_CACHE]
+    if CODE_RUNNING.is_set():
+        with LOCK:
+            cached = {camera["index"]: camera for camera in CAMERA_CACHE or []}
+        return [
+            dict(cached.get(camera["index"], {"width": None, "height": None}), **camera, busy=True)
+            for camera in camera_summary()
+        ]
     with OPEN_LOCK:  # find_cameras opens every camera to check it works
         found = find_cameras(calibration_locations(), include_uncalibrated=True)
     robot_ids = assign_camera_ids(found) if assign_camera_ids else [None] * len(found)
     detected = {camera.index: camera for camera in found}
     robot_id_by_index = {camera.index: robot_id for camera, robot_id in zip(found, robot_ids)}
     result = []
-    for index in range(10):
-        device = f"/dev/video{index}"
-        if not Path(device).exists():
-            continue
+    # USB cameras only (from sysfs): the Pi's own video devices aren't cameras.
+    for index in sorted({camera.index for camera in connected_cameras()} | set(detected)):
         with OPEN_LOCK:
             capture = cv2.VideoCapture(index)
             if not capture.isOpened():
@@ -817,6 +829,9 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/preview":
             query = parse_qs(parsed.query)
             index = int(query.get("index", [0])[0])
+            if CODE_RUNNING.is_set():
+                self.send_json(409, {"error": CODE_RUNNING_MESSAGE})
+                return
             frame = capture_frame(index)
             ok, encoded = cv2.imencode(".jpg", frame)
             if not ok:
@@ -911,6 +926,9 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             if parsed.path == "/api/calibration/start":
+                if CODE_RUNNING.is_set():
+                    self.send_json(409, {"error": CALIBRATE_CODE_RUNNING_MESSAGE})
+                    return
                 if is_read_only_camera_index(int(body.get("index", -1))):
                     self.send_json(403, {"error": "The built-in camera calibration is read-only."})
                     return
@@ -922,7 +940,7 @@ class Handler(BaseHTTPRequestHandler):
 
             if parsed.path == "/api/calibration/capture":
                 if CODE_RUNNING.is_set():
-                    self.send_json(409, {"error": CODE_RUNNING_MESSAGE})
+                    self.send_json(409, {"error": CALIBRATE_CODE_RUNNING_MESSAGE})
                     return
                 if is_read_only_camera_index(int(body["index"])):
                     self.send_json(403, {"error": "The built-in camera calibration is read-only."})

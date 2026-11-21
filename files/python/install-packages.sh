@@ -7,6 +7,10 @@ source ~/.profile
 # Don't keep pip's download cache: it would fill the image and ship in it.
 export PIP_NO_CACHE_DIR=1
 
+# Every package at the version in constraints.txt, for repeatable builds. This also
+# covers packages pip installs as dependencies, and the tools that build wheels.
+export PIP_CONSTRAINT=/tmp/packer/python/constraints.txt
+
 pip install --upgrade pip setuptools wheel
 
 # Install base python packages

@@ -278,3 +278,28 @@ def test_start_button_state_counts_presses():
     assert button.update(True) is True
     message = json.loads(button.message(12.5))
     assert message == {"pressed": True, "presses": 2, "time": 12.5, "boot_id": statusd.BOOT_ID}
+
+
+@pytest.mark.parametrize(("code", "kind"), [
+    ("ETIMEDOUT", "stuck"),      # a line held low: the bus times out
+    ("ENXIO", "missing"),        # nothing answers at the address
+    ("EREMOTEIO", "missing"),
+    ("ENOENT", "error"),         # no /dev/i2c-1
+    ("EACCES", "error"),
+])
+def test_battery_problem_explains_why_there_is_no_reading(code, kind):
+    import errno
+    number = statusd.EREMOTEIO if code == "EREMOTEIO" else getattr(errno, code)
+    found, message = statusd.battery_problem(OSError(number, "x"))
+    assert found == kind
+    assert message
+
+
+def test_battery_state_reports_the_sensor():
+    ok = statusd.battery_state(12.1, False, 10.5, False, 1.0)
+    assert ok["sensor"] == "ok" and ok["problem"] is None
+    off = statusd.battery_state(None, False, 10.5, False, 1.0)
+    assert off["sensor"] == "off"
+    stuck = statusd.battery_state(None, False, 10.5, False, 1.0, ("stuck", "Bus stuck"))
+    assert stuck["sensor"] == "stuck" and stuck["problem"] == "Bus stuck"
+    assert stuck["voltage"] is None

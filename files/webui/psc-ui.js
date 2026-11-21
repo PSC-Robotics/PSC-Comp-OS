@@ -210,11 +210,17 @@
 	function codeRunningWarning() {
 		if (!robot.codeRunning || calibration.step === "result") return "";
 		return el("div", { class: "notification is-warning is-light" },
-			el("strong", {}, "Robot code is running."),
-			" It may be using the camera. Stop it with the ", icon("dangerous"), " Kill button before calibrating.",
+			el("strong", {}, "Robot code is running, so you can't calibrate."),
+			" Your code may be using the cameras, and only one program can use a camera at a time. ",
+			"Stop it with the ", icon("dangerous"), " Kill button. Calibration carries on from here when it stops.",
 		);
 	}
-	robot.listeners.push(() => { if (calibration.modal.classList.contains("is-active")) render(); });
+	robot.listeners.push(() => {
+		if (!calibration.modal.classList.contains("is-active")) return;
+		// The camera list made while code ran couldn't open the cameras: look again.
+		if (!robot.codeRunning && calibration.step === "cameras") loadCameras();
+		else render();
+	});
 
 	// Step 1: cameras ------------------------------------------------------------
 	async function loadCameras() {
@@ -258,6 +264,7 @@
 						el("div", { class: "psc-camera-name" }, camera.name, " ", tag),
 						el("div", { class: "psc-camera-meta" },
 							usage(camera) ? ["In robot code: ", code(usage(camera))] : null,
+						camera.busy ? el("span", { class: "has-text-grey" }, " (in use by robot code)") : null,
 						),
 						el("div", { class: "psc-camera-meta" }, note,
 							sameModel ? " Cameras of the same model share one calibration." : ""),
@@ -361,7 +368,8 @@
 
 	// Step 3: capture ------------------------------------------------------------
 	const preview = el("img", { alt: "Live camera picture" });
-	const previewBox = el("div", { class: "psc-preview" }, preview);
+	const previewBox = el("div", { class: "psc-preview" }, preview,
+		el("div", { class: "psc-preview-paused" }, icon("videocam_off"), " Paused while robot code runs"));
 	let previewIndex = null;
 
 	function startPreview(index) {
@@ -431,7 +439,9 @@
 
 	function renderCapture() {
 		const camera = calibration.camera;
-		startPreview(camera.index);
+		// While code runs the camera is its, so show why there's no picture instead.
+		if (robot.codeRunning) stopPreview(); else startPreview(camera.index);
+		previewBox.classList.toggle("is-paused", robot.codeRunning);
 		const count = calibration.views.length;
 		const [poseIcon, poseText, poseHint] = POSES[Math.min(count, POSES.length - 1)];
 		const { cells, near, far } = coverage();
@@ -901,19 +911,28 @@
 		return `${battery.voltage.toFixed(1)} V`;
 	}
 
+	// The battery sensor can't be read and something is wrong (not just a robot
+	// without one): "stuck" (the I2C bus) or "error". Shown in the bar and dialog.
+	function batteryFault() {
+		const battery = robotSettings.battery;
+		return battery && ["stuck", "error"].includes(battery.sensor) ? battery.problem : null;
+	}
+
 	let batteryShown = null;
 	function renderBattery() {
 		const text = batteryText();
 		const low = !!robotSettings.battery?.low;
+		const fault = batteryFault();
 		// A reading arrives every second: only redraw when what's shown changes, as
 		// redrawing the settings dialog would move keyboard focus off its sliders.
-		const shown = JSON.stringify([text, low, !!robotSettings.battery?.alarm_bypassed]);
+		const shown = JSON.stringify([text, low, !!robotSettings.battery?.alarm_bypassed, fault]);
 		if (shown === batteryShown) return;
 		batteryShown = shown;
-		batteryTag.hidden = text === null;
-		batteryTag.classList.toggle("is-low", low);
-		batteryTag.title = low ? "Battery low" : "Battery voltage";
-		batteryTag.replaceChildren(icon(low ? "battery_alert" : "battery_full"), text || "");
+		batteryTag.hidden = text === null && !fault;
+		batteryTag.classList.toggle("is-low", low || !!fault);
+		batteryTag.title = fault ? "Battery sensor not responding" : low ? "Battery low" : "Battery voltage";
+		batteryTag.replaceChildren(icon(fault ? "battery_unknown" : low ? "battery_alert" : "battery_full"),
+			fault ? "Battery ?" : text || "");
 		if (settingsOpen()) renderSettings();
 	}
 
@@ -928,8 +947,13 @@
 				el("strong", {}, "The battery is low."),
 				` It's below ${battery.low_voltage} V, so robot code has been stopped. Charge or change the battery.`));
 		}
+		if (batteryFault()) {
+			parts.push(el("div", { class: "notification is-warning" },
+				el("strong", {}, "Battery sensor not responding. "), batteryFault(),
+				" Until it's fixed, the robot can't warn you about a low battery."));
+		}
 		parts.push(el("p", { class: "mb-4" }, el("strong", {}, "Battery: "),
-			batteryText() || "No battery monitor found on the HAT.",
+			batteryText() || (batteryFault() ? "No reading." : robotSettings.battery?.problem || "No battery monitor found on the HAT."),
 			battery?.alarm_bypassed ? el("span", { class: "psc-muted" }, " (low battery alarm turned off by the competition USB)") : ""));
 		if (!state) {
 			parts.push(el("p", { class: "psc-muted" }, "Waiting for the robot's status service (psc-statusd)."));

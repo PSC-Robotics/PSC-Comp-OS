@@ -4,17 +4,17 @@ set -eux -o pipefail
 # Install the webserver
 apt-get -y install nginx
 
-# Download latest kit-ui release
-UI_URL="https://api.github.com/repos/srobo/kit-ui/releases/latest"
+# Student Robotics' kit-ui, at a fixed release: psc-ui.js builds on its page (the
+# toolbar and camera window), so a newer release must be checked before it's used.
+# To update: change both lines, build, and check the camera, calibration, settings
+# and gamepad windows.
+UI_VERSION_SR="2026.0.2"
+UI_SHA256="a6aef902b751396d59901a322f217ec41198e18546576944942aa178a26ce5b3"
+UI_ZIP_URL="https://github.com/srobo/kit-ui/releases/download/${UI_VERSION_SR}/kit-ui-${UI_VERSION_SR}.zip"
 
 mkdir /tmp/webui
-curl --fail --location --silent --show-error "$UI_URL" -o /tmp/webui/release.json
-UI_ZIP_URL="$(sed -nr 's/^[[:space:]]*"browser_download_url": "(.*\.zip)".*/\1/p' /tmp/webui/release.json | head -n 1)"
-if [ -z "$UI_ZIP_URL" ]; then
-	echo "Unable to find a kit-ui release archive at $UI_URL" >&2
-	exit 1
-fi
 curl --fail --location --silent --show-error "$UI_ZIP_URL" -o /tmp/webui/webui.zip
+echo "${UI_SHA256}  /tmp/webui/webui.zip" | sha256sum -c -
 
 # Move website to webserver dir
 unzip /tmp/webui/webui.zip -d /tmp/webui/
