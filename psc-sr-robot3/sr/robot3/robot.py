@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from socket import socket
 from types import MappingProxyType
-from typing import Iterable, Mapping, Optional, Protocol, final
+from typing import Iterable, Mapping, Optional, Protocol, Union, final
 
 from . import game_specific, pin_motors, timeout
 from ._version import __version__
@@ -30,6 +30,7 @@ from .raw_serial import RawSerial
 from .servo_board import ServoBoard
 from .simulator.time_server import TimeServer
 from .start_button import BrainStartButton
+from .usb_servo import USBServoBoard
 from .utils import (
     IN_SIMULATOR, BoardIdentity, FinalMeta,
     ensure_atexit_on_term, obtain_lock, singular,
@@ -175,7 +176,12 @@ class Robot(metaclass=FinalMeta):
             buzzer=self._buzzer, start_button=BrainStartButton(self._mqtt))
         self._gamepads = GamepadManager()
         self._motor_boards = MotorBoard._get_supported_boards(manual_motorboards)
-        self._servo_boards = ServoBoard._get_supported_boards(manual_servoboards)
+        # Student Robotics' servo boards, then PSC's USB servo boards (a PCA9685
+        # driver connected through a CP2112 USB adapter), which work the same way.
+        self._servo_boards: Mapping[str, Union[ServoBoard, USBServoBoard]] = MappingProxyType({
+            **ServoBoard._get_supported_boards(manual_servoboards),
+            **USBServoBoard._get_supported_boards(),
+        })
         self._arduinos = Arduino._get_supported_boards(manual_arduinos, ignored_arduinos)
         self._bus_servo_adapters = (
             BusServoAdapter._get_supported_boards(
@@ -376,7 +382,7 @@ class Robot(metaclass=FinalMeta):
         return singular(self._motor_boards)
 
     @property
-    def servo_boards(self) -> Mapping[str, ServoBoard]:
+    def servo_boards(self) -> Mapping[str, Union[ServoBoard, USBServoBoard]]:
         """
         Access the servo boards connected to the robot.
 
@@ -387,7 +393,7 @@ class Robot(metaclass=FinalMeta):
         return self._servo_boards
 
     @property
-    def servo_board(self) -> ServoBoard:
+    def servo_board(self) -> Union[ServoBoard, USBServoBoard]:
         """
         Access the servo board connected to the robot.
 
@@ -396,6 +402,11 @@ class Robot(metaclass=FinalMeta):
         :return: The servo board object
         :raises RuntimeError: If there is not exactly one servo board connected
         """
+        if not self._servo_boards:
+            raise RuntimeError(
+                "No servo board found. Check it's plugged into the brain board's USB, "
+                "then restart your code."
+            )
         return singular(self._servo_boards)
 
     @property

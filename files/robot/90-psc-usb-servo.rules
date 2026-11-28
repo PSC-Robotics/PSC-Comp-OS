@@ -1,0 +1,5 @@
+# USB servo boards: a CP2112 USB-to-I2C adapter wired to a PCA9685 servo driver.
+# sr.robot3 talks to the adapter directly over USB (Linux's HID driver passes it
+# requests but never its replies on the brain board), so robot code needs access to
+# the USB device itself. The robot user is in the robot group.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="10c4", ATTR{idProduct}=="ea90", MODE="0660", GROUP="robot"
