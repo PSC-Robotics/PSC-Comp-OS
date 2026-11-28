@@ -407,6 +407,12 @@ class Robot(metaclass=FinalMeta):
                 "No servo board found. Check it's plugged into the brain board's USB, "
                 "then restart your code."
             )
+        if len(self._servo_boards) > 1:
+            names = ", ".join(self._servo_boards)
+            raise RuntimeError(
+                f"There are {len(self._servo_boards)} servo boards: {names}. "
+                "Choose one with robot.servo_boards[\"name\"], using one of those names."
+            )
         return singular(self._servo_boards)
 
     @property

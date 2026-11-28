@@ -455,8 +455,27 @@ def find_adapters() -> list[tuple[str, str]]:
                 serial = os.path.basename(device)
         except (OSError, ValueError):
             continue
-        adapters.append((f"/dev/bus/usb/{bus:03d}/{number:03d}", serial or "unknown"))
-    return adapters
+        adapters.append((
+            f"/dev/bus/usb/{bus:03d}/{number:03d}",
+            serial or "unknown",
+            os.path.basename(device),
+        ))
+    # Some adapters all have the same serial number. Those are named by the USB port
+    # they're plugged into instead, so each still gets a name of its own.
+    serials = [serial for _, serial, _ in adapters]
+    named = []
+    warned = set()
+    for path, serial, port in adapters:
+        if serials.count(serial) > 1:
+            if serial not in warned:
+                warned.add(serial)
+                LOGGER.warning(
+                    f"{serials.count(serial)} USB servo boards have the serial number "
+                    f"{serial}, so they're named by the USB port they're plugged into, "
+                    f"such as {serial}-{port}. Keep each in the same port.")
+            serial = f"{serial}-{port}"
+        named.append((path, serial))
+    return named
 
 
 # 0x70 is every PCA9685's "all call" address, so it's never a separate driver.

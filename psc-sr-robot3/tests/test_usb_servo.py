@@ -1,9 +1,10 @@
 """Test USB servo boards (a PCA9685 through a CP2112 adapter) against a fake adapter."""
 import errno
+from types import SimpleNamespace
 
 import pytest
 
-from sr.robot3 import I2CError
+from sr.robot3 import I2CError, Robot
 from sr.robot3.usb_servo import (
     CP2112Bus, USBServoBoard, find_adapters, find_servo_drivers,
 )
@@ -215,3 +216,28 @@ def test_find_adapters_reads_sysfs(tmp_path, monkeypatch):
         ("/dev/bus/usb/001/008", "00F7FC2F"),
         ("/dev/bus/usb/001/009", "1-1.3"),
     ]
+
+
+def test_adapters_with_the_same_serial_are_named_by_port(tmp_path, monkeypatch, caplog):
+    for name, number in (("1-1.2", 8), ("1-1.4", 9)):
+        folder = tmp_path / name
+        folder.mkdir()
+        for key, value in (("idVendor", "10c4"), ("idProduct", "ea90"), ("busnum", "1"),
+                           ("devnum", str(number)), ("serial", "0001")):
+            (folder / key).write_text(value + "\n")
+    monkeypatch.setattr("sr.robot3.usb_servo.SYS_USB_DEVICES", str(tmp_path))
+    assert find_adapters() == [
+        ("/dev/bus/usb/001/008", "0001-1-1.2"),
+        ("/dev/bus/usb/001/009", "0001-1-1.4"),
+    ]
+    assert caplog.text.count("have the serial number 0001") == 1
+
+
+def test_two_servo_boards_say_how_to_choose_one():
+    boards, _ = boards_for(("/dev/bus/usb/001/008", FakeCP2112()),
+                           ("/dev/bus/usb/001/009", FakeCP2112()))
+    robot = SimpleNamespace(_servo_boards=boards)
+    with pytest.raises(RuntimeError, match=r"2 servo boards: 008, 009\. .*servo_boards\["):
+        Robot.servo_board.fget(robot)
+    robot._servo_boards = {"008": boards["008"]}
+    assert Robot.servo_board.fget(robot) is boards["008"]
