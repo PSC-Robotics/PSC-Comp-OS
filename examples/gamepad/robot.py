@@ -4,9 +4,9 @@ Drive the robot with a gamepad (Bluetooth or USB).
 Pair a Bluetooth controller from the
 Gamepads button in the web interface, or plug one in with a USB cable.
 
-Wiring: two DRV8871 DC motor drivers on the brain board (BCM GPIO numbers)
+Wiring: two DRV8871 DC motor drivers fitted to the HAT's motor pads (BCM GPIO numbers)
     Left motor:  IN1 -> GPIO 20 (pin 38), IN2 -> GPIO 21 (pin 40)
-    Right motor: IN1 -> GPIO 19 (pin 35), IN2 -> GPIO 26 (pin 37)
+    Right motor: IN1 -> GPIO 19 (pin 35), IN2 -> GPIO 4 (pin 7)
 
 Controls
     Left stick up/down       drive forwards and backwards
