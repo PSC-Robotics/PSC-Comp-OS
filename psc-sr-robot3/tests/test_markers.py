@@ -101,3 +101,13 @@ def test_marker(test_values: MarkerValues):
         f"Roll of {test_values.name} is incorrect. "
         f"{marker.orientation.roll} != {test_values.roll}"
     )
+
+
+def test_marker_sizes_match_the_rulebook() -> None:
+    """Wall markers 0 to 19 are 150mm, tokens 20 to 100 are 80mm; others aren't used."""
+    from sr.robot3.game_specific import MARKER_SIZES
+
+    sizes = {marker_id: size for ids, size in MARKER_SIZES.items() for marker_id in ids}
+    assert all(sizes[marker_id] == 150 for marker_id in range(0, 20))
+    assert all(sizes[marker_id] == 80 for marker_id in range(20, 101))
+    assert set(sizes) == set(range(0, 101))

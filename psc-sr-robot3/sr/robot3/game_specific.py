@@ -3,9 +3,9 @@ from __future__ import annotations
 
 from typing import Iterable
 
-# Marker sizes are in mm
+# Marker sizes (the black square) in mm, from the PSC Robotics rulebook. Markers with
+# other IDs aren't detected.
 MARKER_SIZES: dict[Iterable[int], int] = {
-    range(50): 150,  # 0-49 = 150mm
-    range(50, 100): 200,  # 50-99 = 200mm
-    range(100, 200): 80,  # 100-199 = 80mm
+    range(0, 20): 150,  # 0-19: the arena's wall markers
+    range(20, 101): 80,  # 20-100: the tokens' markers
 }
