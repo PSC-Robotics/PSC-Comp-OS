@@ -8,7 +8,7 @@ level of an empty USB stick (FAT32 or exFAT), and plug it into a spare USB port.
   zone-1/astoria.json   Starting in zone 1 (bottom right)
 
 The status LED flashes yellow for 5 seconds when the robot reads the stick. The
-robot's Wi-Fi and Bluetooth are then off, and your code stops 180 seconds after the
+robot's Wi-Fi and Bluetooth are then off, and your code stops 150 seconds after the
 start button is pressed. Plugging in a different competition stick (such as the
 other zone's) replaces all of the first one's settings: anything the new stick
 leaves out goes back to normal. Unplug the stick to return the robot to normal: the

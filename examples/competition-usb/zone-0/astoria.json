@@ -2,7 +2,7 @@
     "mode": "COMP",
     "zone": 0,
     "arena": "A",
-    "game_timeout": 180,
+    "game_timeout": 150,
     "wifi_enabled": false,
     "bluetooth_enabled": false
 }
