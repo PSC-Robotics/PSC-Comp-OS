@@ -21,7 +21,7 @@ by robot code through robot.buzzer.
 Sounds (defaults; each can be changed in /etc/psc-status.toml):
 
     Waiting for start  one beep (A6, as Student Robotics uses)
-    Start pressed      three rising notes (three short beeps on an active buzzer)
+    Start pressed      three rising notes
     Code crashed       fast short beeps
 
 It also stops DC motors that robot code drove from the Pi's pins when the code
@@ -143,13 +143,12 @@ LOW_BATTERY = LedPattern((255, 0, 0), "rapid")  # on every LED in the chain
 Sound = list[tuple[float, float, float]]
 DEFAULT_SOUNDS: dict[str, Sound] = {
     "waiting": [(1760, 0.1, 15)],  # A6 for 0.1s, as SR's power board plays
-    # Short gaps between the notes, so an active buzzer (one fixed pitch) plays three beeps.
-    "start": [(1047, 0.06, 8), (0, 0.04, 0), (1319, 0.06, 8), (0, 0.04, 0), (1568, 0.10, 8)],
+    "start": [(1047, 0.06, 8), (1319, 0.06, 8), (1568, 0.10, 8)],
     "crash": [(2093, 0.06, 15), (0, 0.06, 0)] * 6,
 }
 DEFAULT_CODE_VOLUME = 50
-# The PSC ROBO HAT v2 has an active buzzer (it beeps at its own pitch when switched on).
-DEFAULT_BUZZER_TYPE = "active"
+# "passive" plays each note's frequency at its volume; "active" can only switch on and off.
+DEFAULT_BUZZER_TYPE = "passive"
 SILENCE: Sound = []
 # The low battery alarm: 1 second of fast beeps, played again until the battery recovers.
 LOW_BATTERY_SOUND: Sound = [(3000, 0.05, 50), (0, 0.05, 0)] * 10

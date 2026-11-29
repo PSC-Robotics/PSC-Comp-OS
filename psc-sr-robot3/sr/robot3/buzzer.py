@@ -58,10 +58,6 @@ class Buzzer:
         This method is non-blocking, and sending another tone while one is
         playing will cancel the first.
 
-        The PSC ROBO HAT v2's buzzer is an active buzzer: it beeps at its own fixed
-        pitch and loudness, so the frequency and volume only matter on a passive buzzer
-        (a volume of 0 is still silent).
-
         :param frequency: The frequency of the tone, in Hz. A `Note` can be used.
         :param duration: The duration of the tone, in seconds.
         :param blocking: Whether to block until the tone has finished playing.
