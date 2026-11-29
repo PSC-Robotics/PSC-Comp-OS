@@ -248,3 +248,57 @@ def test_arduino_stepper_splits_long_moves(monkeypatch) -> None:
     assert serial.request_index == len(serial.responses)
     with pytest.raises(ValueError, match="already used"):
         arduino.dc_motor(5, 6)
+
+
+def test_arduino_servo_sends_pulses(monkeypatch) -> None:
+    arduino, serial = make_arduino(monkeypatch, 7)
+    serial._add_responses([
+        ("ej1000", "OK"), ("ej1500", "OK"), ("ej2000", "OK"),  # -1, 0, 1 on pin 9
+        ("ej0500", "OK"),                                       # -1 with wider limits
+        ("ej0000", "OK"),                                       # limp
+        ("ej0000", "OK"),                                       # limp when the code ends
+    ])
+    servo = arduino.servo(9)
+    for position in (-1, 0, 1):
+        servo.position = position
+    servo.set_duty_limits(500, 2500)
+    servo.position = -1
+    assert servo.get_duty_limits() == (500, 2500)
+    servo.position = None
+    assert servo.position is None
+    assert arduino.servo(9) is servo
+    arduino._stop_servos()
+    atexit.unregister(arduino._stop_servos)
+    assert serial.request_index == len(serial.responses)
+
+
+def test_arduino_servo_checks(monkeypatch) -> None:
+    old, _ = make_arduino(monkeypatch, 6)
+    with pytest.raises(RuntimeError, match="firmware version 7"):
+        old.servo(9)
+    arduino, serial = make_arduino(monkeypatch, 7)
+    with pytest.raises(ValueError, match="Invalid pin"):
+        arduino.servo(1)
+    servo = arduino.servo(3)
+    with pytest.raises(ValueError, match="between -1.0 and 1.0"):
+        servo.position = 2
+    with pytest.raises(ValueError, match="500 to 2500"):
+        servo.set_duty_limits(400, 2000)
+    with pytest.raises(ValueError, match="already used"):
+        arduino.dc_motor(3, 5)
+    # The servos' timer makes the PWM on pins 9 and 10, so they can't drive DC motors too
+    with pytest.raises(ValueError, match="pins 9 and 10"):
+        arduino.dc_motor(9, 10)
+    serial._add_responses([("ej1500", "NACK:Too many servos")])
+    with pytest.raises(RuntimeError, match="Too many servos"):
+        arduino.servo(9).position = 0
+    atexit.unregister(arduino._stop_servos)
+
+
+def test_arduino_servo_after_dc_motor_on_timer_pins(monkeypatch) -> None:
+    arduino, serial = make_arduino(monkeypatch, 7)
+    serial._add_responses([("wj000", "OK"), ("wk000", "OK")])
+    arduino.dc_motor(9, 10)
+    with pytest.raises(ValueError, match="pins 9 and 10"):
+        arduino.servo(3)
+    atexit.unregister(arduino._stop_dc_motors)

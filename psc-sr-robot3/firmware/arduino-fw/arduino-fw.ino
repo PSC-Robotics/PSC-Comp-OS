@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <Servo.h>
 
 // PSC Robotics Arduino firmware.
 //
@@ -14,7 +15,7 @@
 // We communicate with the Arduino at 115200 baud.
 #define SERIAL_BAUD 115200
 
-#define FW_VER 6
+#define FW_VER 7
 
 // The voltage that analogRead's full scale represents, in millivolts.
 #if defined(ARDUINO_ARCH_SAM) || defined(ARDUINO_ARCH_SAMD) || defined(ARDUINO_ARCH_MBED) || defined(ARDUINO_ARCH_RP2040)
@@ -22,6 +23,14 @@
 #else
 #define ANALOG_REFERENCE_MV 5000
 #endif
+
+// Servos (version 7 and later), driven by Arduino's Servo library. On boards such as the Uno
+// and Leonardo it uses timer 1, so PWM on pins 9 and 10 stops while any servo is attached.
+#define MAX_SERVOS 12
+#define SERVO_MIN_US 500
+#define SERVO_MAX_US 2500
+Servo servos[MAX_SERVOS];
+int servo_pins[MAX_SERVOS];
 
 int board_pin(int pin) {
   // Map the library's Uno-style pin numbers to this board's pin numbers.
@@ -33,6 +42,9 @@ int board_pin(int pin) {
 
 void setup() {
   Serial.begin(SERIAL_BAUD);
+  for (int index = 0; index < MAX_SERVOS; index++) {
+    servo_pins[index] = -1;
+  }
 }
 
 int read_pin() {
@@ -169,6 +181,51 @@ void command_pwm_write() {
   Serial.print("OK");
 }
 
+void command_servo() {
+  // Send a servo pulses of this many microseconds, 50 times a second (version 7 and later).
+  // A pulse of 0 stops the pulses, so the servo goes limp.
+  while (!Serial.available());
+  int logical = Serial.read() - 'a';
+  long pulse = read_fixed_number(4);
+
+  if (logical < 2 || logical > 19 || pulse < 0 ||
+      (pulse != 0 && (pulse < SERVO_MIN_US || pulse > SERVO_MAX_US))) {
+    Serial.print("NACK:Invalid servo parameters");
+    return;
+  }
+
+  int pin = board_pin(logical);
+  int slot = -1;
+  int free_slot = -1;
+  for (int index = 0; index < MAX_SERVOS; index++) {
+    if (servo_pins[index] == pin) {
+      slot = index;
+    } else if (servo_pins[index] < 0 && free_slot < 0) {
+      free_slot = index;
+    }
+  }
+
+  if (pulse == 0) {
+    if (slot >= 0) {
+      servos[slot].detach();
+      servo_pins[slot] = -1;
+    }
+    Serial.print("OK");
+    return;
+  }
+  if (slot < 0) {
+    if (free_slot < 0) {
+      Serial.print("NACK:Too many servos");
+      return;
+    }
+    slot = free_slot;
+    servos[slot].attach(pin, SERVO_MIN_US, SERVO_MAX_US);
+    servo_pins[slot] = pin;
+  }
+  servos[slot].writeMicroseconds((int)pulse);
+  Serial.print("OK");
+}
+
 long microsecondsToMm(long microseconds) {
   // The speed of sound is 340 m/s or 29 microseconds per centimeter.
   // The ping travels out and back, so to find the distance we need half
@@ -211,6 +268,9 @@ void loop() {
         break;
       case 'w':
         command_pwm_write();
+        break;
+      case 'e':
+        command_servo();
         break;
       case 'v':
         Serial.print("SRcustom:");

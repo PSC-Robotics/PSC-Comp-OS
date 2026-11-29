@@ -16,8 +16,8 @@ from .motor_board import MotorPower
 from .pin_motors import DCMotor, Stepper
 from .serial_wrapper import SerialWrapper
 from .utils import (
-    IN_SIMULATOR, Board, BoardIdentity,
-    get_simulator_boards, get_USB_identity, map_to_float,
+    IN_SIMULATOR, Board, BoardIdentity, float_bounds_check,
+    get_simulator_boards, get_USB_identity, map_to_float, map_to_int,
 )
 
 logger = logging.getLogger(__name__)
@@ -29,6 +29,7 @@ MAX_STEPPER_STEPS = 99999
 DEFAULT_STEP_DELAY_US = 1000
 STEPPER_PIN_COMMAND = 's'
 PWM_COMMAND = 'w'
+SERVO_COMMAND = 'e'
 if IN_SIMULATOR:
     # Place each command on a new line in the simulator to simplify the implementation
     ENDLINE = '\n'
@@ -65,6 +66,16 @@ SUPPORTED_VID_PIDS = {
 ANALOG_REFERENCE_FW_VERSION = 5
 # Firmware from this version can set PWM duty cycles ('w' command), for DC motors.
 PWM_FW_VERSION = 6
+# Firmware from this version can drive servos ('e' command).
+SERVO_FW_VERSION = 7
+# The servo pulses the firmware can send, in microseconds.
+SERVO_MIN_US, SERVO_MAX_US = 500, 2500
+# On boards such as the Uno, the servos' timer also makes the PWM on these pins.
+SERVO_TIMER_PINS = (9, 10)
+SERVO_TIMER_HELP = (
+    "On most Arduinos, such as the Uno, servos use the timer that makes the PWM on pins 9 "
+    "and 10, so pins 9 and 10 can't drive DC motors while a servo is in use. Use pins 3, 5, "
+    "6 or 11 for DC motors.")
 DEFAULT_ANALOG_REFERENCE_V = 5.0
 
 
@@ -423,7 +434,7 @@ class Arduino(Board):
         for pin in (step_pin, direction_pin):
             owner = self._claims.get(pin)
             if owner is not None and owner[0] != 'stepper':
-                raise ValueError(f"Pin {pin} is already used by another motor")
+                raise ValueError(f"Pin {pin} is already used by another motor or servo")
 
         try:
             step_pin_id = self.map_pin_number(step_pin)
@@ -478,7 +489,7 @@ class Arduino(Board):
         for pin in pins:
             owner = self._claims.get(pin)
             if owner is not None and owner != key:
-                raise ValueError(f"Pin {pin} is already used by another motor")
+                raise ValueError(f"Pin {pin} is already used by another motor or servo")
         for pin in pins:
             self._claims[pin] = key
 
@@ -515,6 +526,8 @@ class Arduino(Board):
         """
         key = ('dc', in1_pin, in2_pin)
         if key not in self._motors:
+            if self._uses_servos() and {in1_pin, in2_pin} & set(SERVO_TIMER_PINS):
+                raise ValueError(SERVO_TIMER_HELP)
             self._claim(key, (in1_pin, in2_pin), ('in1_pin', 'in2_pin'))
             if self._firmware_version() < PWM_FW_VERSION:
                 del self._claims[in1_pin], self._claims[in2_pin]
@@ -570,8 +583,132 @@ class Arduino(Board):
             motor.step_delay_us = step_delay_us
         return motor
 
+    @log_to_debug
+    def servo(self, pin: int) -> ArduinoServo:
+        """
+        Get a normal PWM servo, such as an SG90, with its signal wire on a pin.
+
+        Set its ``position`` from -1 to 1, or to None to let it go limp, as on the servo
+        board. Up to 12 servos can be used. Asking for the same pin again returns the same
+        servo. Servos go limp when your code ends.
+
+        :param pin: The Arduino pin connected to the servo's signal wire, from 2 to 13 or A0
+            to A5.
+        :raises ValueError: If the pin is invalid or used by a motor, or a DC motor uses
+            pin 9 or 10.
+        :raises RuntimeError: If the Arduino's firmware is too old for servos.
+        """
+        key = ('servo', pin)
+        if key not in self._motors:
+            if any(isinstance(motor, DCMotor) and set(motor_key[1:]) & set(SERVO_TIMER_PINS)
+                   for motor_key, motor in self._motors.items()):
+                raise ValueError(SERVO_TIMER_HELP)
+            self._claim(key, (pin,), ('pin',))
+            if self._firmware_version() < SERVO_FW_VERSION:
+                del self._claims[pin]
+                raise RuntimeError(
+                    f"Servos need Arduino firmware version {SERVO_FW_VERSION} or later; "
+                    "update its firmware")
+            if not any(isinstance(motor, ArduinoServo) for motor in self._motors.values()):
+                atexit.register(self._stop_servos)
+            self._motors[key] = ArduinoServo(self, pin)
+        return self._motors[key]  # type: ignore[return-value]
+
+    def _uses_servos(self) -> bool:
+        return any(isinstance(motor, ArduinoServo) for motor in self._motors.values())
+
+    def _stop_servos(self) -> None:
+        """Let the servos go limp while exiting. Registered as an exit handler."""
+        for motor in self._motors.values():
+            if isinstance(motor, ArduinoServo):
+                try:
+                    motor.disable()
+                except Exception:
+                    logger.warning(f"Failed to stop {motor!r}.")
+
     def __repr__(self) -> str:
         return f"<{self.__class__.__qualname__}: {self._serial}>"
+
+
+class ArduinoServo:
+    """
+    A normal PWM servo on an Arduino pin, with the same controls as a servo on the servo
+    board: ``robot.arduino.servo(9).position = 0.5``.
+
+    :param arduino: The Arduino the servo is connected to.
+    :param pin: The Arduino pin connected to the servo's signal wire.
+    """
+    __slots__ = ('_arduino', '_pin', '_duty_min', '_duty_max', '_position')
+
+    def __init__(self, arduino: Arduino, pin: int) -> None:
+        self._arduino = arduino
+        self._pin = pin
+        self._duty_min, self._duty_max = 1000, 2000
+        self._position: Optional[float] = None
+
+    def _send(self, pulse_us: int) -> None:
+        command = (f"{SERVO_COMMAND}{self._arduino.map_pin_number(self._pin)}"
+                   f"{pulse_us:04d}")
+        response = self._arduino._serial.query(command, endl=ENDLINE)
+        if response != "OK":
+            raise RuntimeError(f"The Arduino couldn't move the servo on pin {self._pin}: "
+                               f"{response.removeprefix('NACK:')}")
+
+    @log_to_debug
+    def set_duty_limits(self, lower: int, upper: int) -> None:
+        """
+        Set the pulse lengths of positions -1 and 1. Used from the next move.
+
+        :param lower: The pulse at position -1, in µs.
+        :param upper: The pulse at position 1, in µs.
+        :raises TypeError: If the limits are not ints.
+        :raises ValueError: If the limits are not in the range 500 to 2500.
+        """
+        message = (f"Arduino servo pulse limits are ints in µs, in the range {SERVO_MIN_US} "
+                   f"to {SERVO_MAX_US}")
+        if (not isinstance(lower, int) or not isinstance(upper, int)
+                or isinstance(lower, bool) or isinstance(upper, bool)):
+            raise TypeError(message)
+        if not (SERVO_MIN_US <= lower <= SERVO_MAX_US
+                and SERVO_MIN_US <= upper <= SERVO_MAX_US):
+            raise ValueError(message)
+        self._duty_min, self._duty_max = lower, upper
+
+    @log_to_debug
+    def get_duty_limits(self) -> tuple[int, int]:
+        """The pulse lengths of positions -1 and 1, in µs."""
+        return self._duty_min, self._duty_max
+
+    @property
+    @log_to_debug
+    def position(self) -> Optional[float]:
+        """
+        The last position set, from -1.0 to 1.0, or None if the servo is limp.
+
+        Set this to move the servo, or to None to stop sending pulses. The Arduino can't
+        sense where a servo really is, so this is where it was told to go.
+        """
+        return self._position
+
+    @position.setter
+    @log_to_debug(setter=True)
+    def position(self, value: Optional[float]) -> None:
+        if value is None:
+            self.disable()
+            return
+        value = float_bounds_check(
+            value, -1.0, 1.0, 'Servo position is a float between -1.0 and 1.0')
+        self._send(map_to_int(value, -1.0, 1.0, self._duty_min, self._duty_max))
+        self._position = value
+
+    @log_to_debug
+    def disable(self) -> None:
+        """Stop sending pulses, so the servo goes limp or a continuous one stops."""
+        self._send(0)
+        self._position = None
+
+    def __repr__(self) -> str:
+        return f"<{self.__class__.__qualname__} pin={self._pin}>"
 
 
 class Pin:
