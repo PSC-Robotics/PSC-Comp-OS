@@ -32,10 +32,9 @@ LOGGER = logging.getLogger(__name__)
 # Pins the robot always uses: the HAT EEPROM (0, 1), I2C (2, 3) and the serial port for
 # bus servos (14, 15). The rest come from the status service's config: see reserved_pins.
 # Each says what uses the pin, and what to use instead where robot code can use it.
-I2C_HINT = "use robot.brain.i2c_bus(sda=2, scl=3)"
 FIXED_RESERVED_PINS = {0: "the HAT's EEPROM", 1: "the HAT's EEPROM",
-                       2: f"I2C (SDA), with the battery sensor: {I2C_HINT}",
-                       3: f"I2C (SCL), with the battery sensor: {I2C_HINT}",
+                       2: "the HAT's battery sensor (I2C SDA)",
+                       3: "the HAT's battery sensor (I2C SCL)",
                        14: "the serial port (bus servos)", 15: "the serial port (bus servos)"}
 # Besides MOSI (GPIO 10), the SPI port also takes these pins.
 SPI_PINS = (7, 8, 9, 11)
@@ -45,6 +44,8 @@ MAX_STEP_DELAY_US = 1_000_000
 MAX_STEPS = 1_000_000
 STEP_PULSE_US = 5  # comfortably above the 1-2us minimum of common drivers
 DIRECTION_SETUP_US = 5
+# The end of each wait between steps is timed by spinning, and the rest by sleeping.
+SPIN_NS = 200_000
 # Software PWM frequency for DC motor drivers. The DRV8871 accepts up to 200kHz.
 DC_MOTOR_PWM_HZ = 1000
 
@@ -393,10 +394,12 @@ class Brain:
         return pin
 
     def _wait_until(self, deadline_ns: int) -> None:
-        # Sleep for most of a long wait, then spin for accurate timing.
+        # Sleep for most of the wait, then spin for the last moment for accurate timing.
+        # Sleeping lets other threads run, such as a second stepper motor's: a thread
+        # that only spins holds Python's lock for 5ms at a time, stalling the others.
         remaining_ns = deadline_ns - self._clock_ns()
-        if remaining_ns > 2_000_000:
-            time.sleep((remaining_ns - 1_000_000) / 1e9)
+        if remaining_ns > SPIN_NS + 100_000:
+            time.sleep((remaining_ns - SPIN_NS) / 1e9)
         while self._clock_ns() < deadline_ns:
             pass
 
@@ -579,10 +582,13 @@ class Brain:
         for _ in range(steps):
             self._wait_until(next_step_ns)
             gpio.output(step_pin, gpio.HIGH)
-            self._wait_until(next_step_ns + STEP_PULSE_US * 1000)
+            step_ns = self._clock_ns()
+            self._wait_until(step_ns + STEP_PULSE_US * 1000)
             gpio.output(step_pin, gpio.LOW)
-            # Schedule from the planned time, not the actual one, so delays don't add up.
-            next_step_ns += period_ns
+            # Schedule from the planned time, not the actual one, so small delays don't
+            # add up. After a long delay, don't rush to catch up: steps much closer
+            # together than asked for can make the motor skip.
+            next_step_ns = max(next_step_ns + period_ns, step_ns + period_ns * 3 // 4)
         # Keep the step spacing if another move follows straight away.
         self._wait_until(next_step_ns)
 

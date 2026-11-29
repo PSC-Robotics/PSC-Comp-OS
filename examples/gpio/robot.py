@@ -2,8 +2,8 @@
 Set and read the brain board's GPIO pins directly.
 
 Wiring, at the HAT's screw terminals:
-    - An LED, with a 330R resistor in series, from GPIO 17 (J10) to GND
-    - A push button from GPIO 22 (J11) to GND
+    - An LED, with a 330R resistor in series, from 17 (on the terminal labelled 17, 27) to GND
+    - A push button from 22 (on the terminal labelled 22, 6) to GND
 
 The LED flashes, and stays on while the button is held.
 

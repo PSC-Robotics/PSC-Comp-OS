@@ -123,6 +123,25 @@ def test_stepper_pulses_step_pin_with_direction_and_spacing(monkeypatch) -> None
     assert all(4_000 <= f - r <= 8_000 for r, f in zip(rising, falling))
 
 
+def test_stepper_does_not_rush_to_catch_up_after_a_delay(monkeypatch) -> None:
+    monkeypatch.setattr("sr.robot3.brain.time.sleep", lambda secs: None)
+    pi, gpio = make_pi()
+    output = gpio.output
+
+    def late_output(pin, value):
+        output(pin, value)
+        if pin == 23 and value == 1 and len([e for e in gpio.events if e[1] == 23]) == 3:
+            gpio.clock.now += 5_000_000  # the process was held up for 5ms after a step
+
+    gpio.output = late_output
+    pi.stepper(23, 24).move(6, step_delay_us=1000)
+
+    rising = [t for t, pin, v in gpio.events if pin == 23 and v == 1]
+    gaps = [b - a for a, b in zip(rising, rising[1:])]
+    assert len(rising) == 6
+    assert min(gaps) >= 750_000  # never much closer together than asked
+
+
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [

@@ -4,9 +4,9 @@ Brain board test: the LEDs, the buzzer, the start button and every GPIO terminal
 Copy this file to the top of a USB stick, named robot.py, and press the start button.
 
 - The second LED fades smoothly through every colour.
-- The buzzer plays a tune, over and over.
+- The buzzer plays a tune, over and over (on the HAT's active buzzer, as beeps in time).
 - Every GPIO screw terminal is driven high (3.3V), for checking with a voltmeter:
-  measure from each GPIO terminal to GND (the 5V terminal's GND, J4). They stay high
+  measure from each GPIO terminal to GND (the GND of the terminal labelled +5 and GND). They stay high
   while the code runs, paused or not, and go low when it stops.
 - The start button pauses and plays. While paused, the status LED (the first LED)
   pulses smoothly and the robot beeps, as it does waiting for the start button; press
@@ -22,13 +22,13 @@ import time
 
 from sr.robot3 import OUTPUT, BatteryMonitorError, Note, Robot
 
-# The HAT's GPIO screw terminals, in pairs, as printed on the board (BCM numbers).
+# The HAT's GPIO screw terminals, in pairs, by their labels on the case (BCM numbers).
 TERMINALS = {
-    "J7": (26, 25),
-    "J3": (23, 24),
-    "J9": (16, 12),
-    "J10": (17, 27),
-    "J11": (22, 6),
+    "26, 25": (26, 25),
+    "23, 24": (23, 24),
+    "16, 12": (16, 12),
+    "17, 27": (17, 27),
+    "22, 6": (22, 6),
 }
 
 # Ode to Joy (Beethoven): (note, beats). A note of None is a rest.

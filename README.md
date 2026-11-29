@@ -90,16 +90,24 @@ chain, plays sounds on a buzzer and handles a physical start button. The pins
 | No code USB plugged in | Pink, flashing |
 | Waiting for the start button | Green, pulsing slowly (dim) |
 | Waiting for the start button in competition mode | Yellow, pulsing slowly (dim) |
-| Competition USB just plugged in, or plugged in with no code USB | Yellow, flashing rapidly |
+| Competition USB just plugged in (5 seconds) | Yellow, flashing rapidly |
+| Competition USB just removed, ending competition mode (10 seconds) | Orange, flashing rapidly |
 | Robot code running | Green |
 | Robot code finished or stopped | White (dim) |
 | Robot code crashed | Red, flashing |
+| Low battery (every LED) | Red, flashing rapidly |
 
 | Sound | Meaning |
 | --- | --- |
 | One beep (A6, as SR uses) | Robot code is waiting for the start button |
-| Three rising notes | Start was pressed |
+| Three rising notes (three short beeps on an active buzzer) | Start was pressed |
 | Fast short beeps | Robot code crashed |
+| Very rapid beeps, repeating | Low battery |
+
+The PSC ROBO HAT v2 has an active buzzer, which beeps at its own fixed pitch and
+loudness when switched on, so the image sets `type = "active"`. A passive buzzer
+(`type = "passive"`) plays each note's frequency at its volume. With an active
+buzzer the web interface shows an on/off switch instead of a volume slider.
 
 The sounds (frequency, length and volume of each note) and the default volume
 for robot code are set under `[buzzer]` in `/etc/psc-status.toml`; restart

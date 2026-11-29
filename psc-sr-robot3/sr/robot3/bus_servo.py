@@ -276,7 +276,8 @@ class _ServoLookup:
 
 
 def _check_id(servo_id: int) -> int:
-    if not isinstance(servo_id, int) or isinstance(servo_id, bool) or not 0 <= servo_id <= 254:
+    # 254 (0xFE) is the broadcast ID, which every servo answers at once.
+    if not isinstance(servo_id, int) or isinstance(servo_id, bool) or not 0 <= servo_id <= 253:
         raise ValueError("Servo IDs are integers from 0 to 253")
     return servo_id
 
@@ -457,7 +458,7 @@ class BusServo:
 
         :param new_id: The new ID, from 1 to 253.
         """
-        if not isinstance(new_id, int) or not 1 <= new_id <= 253:
+        if not isinstance(new_id, int) or isinstance(new_id, bool) or not 1 <= new_id <= 253:
             raise ValueError("new_id must be an integer from 1 to 253")
         lock = ADDR_LOCK[self.series]
         self._adapter.write(self.id, lock, b"\x00")  # unlock the EEPROM

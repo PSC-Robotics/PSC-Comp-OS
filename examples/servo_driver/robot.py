@@ -7,7 +7,7 @@ Wiring:
       GND  -> GND
       SDA  -> GPIO 17, or any two free GPIO pins (change them below)
       SCL  -> GPIO 27
-      VCC  -> 3.3V, or 5V if SDA and SCL stay at 3.3V with it
+      VCC  -> 5V if SDA and SCL stay at 3.3V with it, otherwise 3.3V from an Arduino or a buck converter
       V+   -> 5V for the servos, from the HAT or a separate supply
 
 Plug the servo into the port marked 0 on the driver.

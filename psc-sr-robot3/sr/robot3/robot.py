@@ -586,10 +586,10 @@ class Robot(metaclass=FinalMeta):
         """
         Wait for the start button to be pressed.
 
-        The power board will beep once when waiting for the start button.
-        The power board's run LED will flash while waiting for the start button.
-        Once the start button is pressed, the metadata will be loaded and the timeout
-        will start if in competition mode.
+        The buzzer beeps once and the status LED pulses while waiting. The start
+        button on the brain board, or the Start button in the web interface, starts
+        the code. Once it's pressed, the zone and mode are loaded, and in competition
+        mode the match timer starts.
         """
         def null_button_pressed() -> bool:
             return False

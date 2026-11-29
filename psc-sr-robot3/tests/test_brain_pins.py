@@ -119,7 +119,7 @@ def test_writing_needs_an_output(brain):
     (13, r"the buzzer: use robot\.buzzer\.buzz\(\)"),
     (5, r"the start button: use robot\.brain\.start_button"),
     (18, r"the LEDs \(WS2812 data\): use robot\.brain\.led"),
-    (2, r"I2C \(SDA\), with the battery sensor"),
+    (2, r"the HAT.s battery sensor \(I2C SDA\)"),
     (0, "the HAT's EEPROM"),
     (14, "the serial port"),
 ])

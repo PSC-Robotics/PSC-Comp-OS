@@ -1,31 +1,28 @@
 """
-Drive two DC motors through two-input motor driver boards (IN1 and IN2), such as
-the DRV8871, wired to the brain board.
+Drive two DC motors through two-input motor drivers (IN1 and IN2), such as the
+DRV8871 or the two channels of an MDD3A, wired to the brain board's screw terminals.
 
-Wiring (BCM GPIO numbers, header pin in brackets). Use one driver board per motor.
+Wiring (the labels on the brain board's case). Use one DRV8871 per motor.
 
-    Left motor driver           Right motor driver
-      IN1 -> GPIO 20 (pin 38)     IN1 -> GPIO 19 (pin 35)
-      IN2 -> GPIO 21 (pin 40)     IN2 -> GPIO 26 (pin 37)
-      GND -> GND     (pin 39)     GND -> GND     (pin 34)
+    Left motor:  IN1 -> 23, IN2 -> 24, on the terminal labelled 23, 24
+                 (MDD3A: M1A -> 23, M1B -> 24)
+    Right motor: IN1 -> 16, IN2 -> 12, on the terminal labelled 16, 12
+                 (MDD3A: M2A -> 16, M2B -> 12)
 
-    On each driver board:
-      VM / power +  -> motor battery + (6.5V to 45V for a DRV8871, e.g. 12V)
-      GND / power - -> motor battery -
-      OUT1, OUT2    -> the motor's two wires
+    Driver power -> a +12 and GND terminal, checking the polarity
+    OUT1, OUT2   -> the motor's two wires
 
-The motor battery's ground must be joined to the brain board's ground (the GND
-pins above do this through the driver board). Never power the motors from the Pi.
-
-Copy this file to the top of your USB
-stick, named robot.py, plug it into the robot and press the start button.
+See Wiring a DC Motor Driver in the docs. Turn the power switch off and disconnect
+the battery before wiring. Never power a motor from the brain board's 5V. Copy this
+file to the top of the USB stick, named robot.py, plug it into the robot and press
+the start button.
 """
 from sr.robot3 import BRAKE, COAST, Robot
 
 robot = Robot()  # Waits here until the start button is pressed
 
-left_motor = robot.brain.dc_motor(20, 21)   # IN1, IN2
-right_motor = robot.brain.dc_motor(19, 26)  # IN1, IN2
+left_motor = robot.brain.dc_motor(23, 24)   # IN1, IN2
+right_motor = robot.brain.dc_motor(16, 12)  # IN1, IN2
 
 
 def drive(left, right, seconds):
@@ -57,4 +54,4 @@ print("Coast to a stop")
 drive(COAST, COAST, 1)
 
 print("Done")
-# The motors are also stopped automatically when your code ends.
+# The motors are also stopped automatically when the code ends.

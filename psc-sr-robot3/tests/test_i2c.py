@@ -364,9 +364,9 @@ def test_servo_driver_needs_its_pins(kernel):
 
 def test_i2c_pins_are_reserved():
     pi = Brain(gpio_loader=lambda: None)
-    with pytest.raises(ValueError, match="GPIO 2 is used by I2C"):
+    with pytest.raises(ValueError, match="GPIO 2 is used by the HAT.s battery sensor"):
         pi.dc_motor(2, 4)
-    with pytest.raises(ValueError, match="GPIO 3 is used by I2C"):
+    with pytest.raises(ValueError, match="GPIO 3 is used by the HAT.s battery sensor"):
         pi.stepper(4, 3)
 
 

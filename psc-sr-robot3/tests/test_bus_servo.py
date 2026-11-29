@@ -186,6 +186,8 @@ def test_change_id_unlocks_writes_and_relocks() -> None:
         (lambda a: a.servos[1].move(0, steps=10), "Give one of a position"),
         (lambda a: a.servo(1, series="pwm"), "series"),
         (lambda a: a.servos[1].change_id(0), "new_id"),
+        (lambda a: a.servos[254], "from 0 to 253"),  # 254 is the broadcast ID
+        (lambda a: a.ping(254), "from 0 to 253"),
     ],
 )
 def test_errors_are_explained(call, message) -> None:

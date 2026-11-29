@@ -13,7 +13,7 @@ Controls
     Right stick left/right   turn
     Right trigger            hold for full speed (otherwise half speed)
     A                        beep
-    B                        stop until the stick is moved again
+    B                        hold to brake
 
 If the controller disconnects, its sticks read 0, so the robot stops. It
 carries on when the controller reconnects.

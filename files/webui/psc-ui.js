@@ -966,6 +966,25 @@
 				"Your settings come back when it's removed."));
 		}
 		for (const [name, symbol, label, help] of SLIDERS) {
+			if (name === "buzzer_volume" && state.buzzer_type === "active") {
+				// An active buzzer has one pitch and one loudness, so it's either on or off.
+				const toggle = el("input", {
+					type: "checkbox", checked: state[name] > 0, disabled: state.locked,
+					onchange: event => {
+						if (!publish("psc/settings/set", JSON.stringify({ [name]: event.target.checked ? 100 : 0 }))) {
+							event.target.checked = !event.target.checked;
+							buzzerNote.textContent = "Not connected to the robot";
+						}
+					},
+				});
+				const buzzerNote = el("p", { class: "help" },
+					"Status beeps and robot.buzzer. This buzzer beeps at one fixed pitch and loudness.");
+				parts.push(el("div", { class: "field" },
+					el("label", { class: "label" }, icon(symbol), " Buzzer"),
+					el("label", { class: "checkbox" }, toggle, " Buzzer on"),
+					buzzerNote));
+				continue;
+			}
 			const output = el("output", { class: "psc-setting-value" }, `${state[name]}%`);
 			const slider = el("input", {
 				type: "range", min: "0", max: "100", step: "5", value: String(state[name]), class: "psc-slider",

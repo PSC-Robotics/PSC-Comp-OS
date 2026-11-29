@@ -21,7 +21,7 @@ by robot code through robot.buzzer.
 Sounds (defaults; each can be changed in /etc/psc-status.toml):
 
     Waiting for start  one beep (A6, as Student Robotics uses)
-    Start pressed      three rising notes
+    Start pressed      three rising notes (three short beeps on an active buzzer)
     Code crashed       fast short beeps
 
 It also stops DC motors that robot code drove from the Pi's pins when the code
@@ -38,7 +38,7 @@ Pins, LED polarity, the LED chain, buzzer type, volume and sounds are set in
 The web UI's settings scale the buzzer's volume and the LEDs' brightness, from 0 to
 100% of those values. They're saved in /var/lib/psc/settings.json and applied at
 once. Competition mode (from a competition USB) puts both back to 100% and locks
-them, until the robot restarts. The same file holds on/off settings for other services (stuck
+them, until the competition USB is removed. The same file holds on/off settings for other services (stuck
 camera recovery), which competition mode leaves alone.
 
 The battery is read from an ADS1115 on the HAT (I2C 0x48, AIN0, through a divider)
@@ -143,10 +143,13 @@ LOW_BATTERY = LedPattern((255, 0, 0), "rapid")  # on every LED in the chain
 Sound = list[tuple[float, float, float]]
 DEFAULT_SOUNDS: dict[str, Sound] = {
     "waiting": [(1760, 0.1, 15)],  # A6 for 0.1s, as SR's power board plays
-    "start": [(1047, 0.06, 8), (1319, 0.06, 8), (1568, 0.10, 8)],
+    # Short gaps between the notes, so an active buzzer (one fixed pitch) plays three beeps.
+    "start": [(1047, 0.06, 8), (0, 0.04, 0), (1319, 0.06, 8), (0, 0.04, 0), (1568, 0.10, 8)],
     "crash": [(2093, 0.06, 15), (0, 0.06, 0)] * 6,
 }
 DEFAULT_CODE_VOLUME = 50
+# The PSC ROBO HAT v2 has an active buzzer (it beeps at its own pitch when switched on).
+DEFAULT_BUZZER_TYPE = "active"
 SILENCE: Sound = []
 # The low battery alarm: 1 second of fast beeps, played again until the battery recovers.
 LOW_BATTERY_SOUND: Sound = [(3000, 0.05, 50), (0, 0.05, 0)] * 10
@@ -836,7 +839,7 @@ def load_config(path: Path = CONFIG_FILE) -> dict:
     buzzer = config.setdefault("buzzer", {})
     if "pin" in buzzer and not isinstance(buzzer["pin"], int):
         raise ValueError("buzzer.pin must be a BCM pin number")
-    if buzzer.get("type", "passive") not in ("passive", "active"):
+    if buzzer.get("type", DEFAULT_BUZZER_TYPE) not in ("passive", "active"):
         raise ValueError('buzzer.type must be "passive" or "active"')
     volume = buzzer.setdefault("code_volume", DEFAULT_CODE_VOLUME)
     if not isinstance(volume, (int, float)) or not 0 <= volume <= 50:
@@ -1007,7 +1010,7 @@ def main() -> None:
     GPIO.setup(button["pin"], GPIO.IN, pull_up_down=pull)
     buzzer_config = config["buzzer"]
     buzzer = BuzzerPlayer(GPIO, buzzer_config.get("pin", 13),
-                          passive=buzzer_config.get("type", "passive") == "passive")
+                          passive=buzzer_config.get("type", DEFAULT_BUZZER_TYPE) == "passive")
     motors = MotorGuard(GPIO, {button["pin"], buzzer_config.get("pin", 13)})
     leds = open_led_chain(config)
 
@@ -1022,7 +1025,9 @@ def main() -> None:
         buzzer.volume = current["buzzer_volume"] / 100
         if leds is not None:
             leds.set_scale(level_to_share(current["led_brightness"]))
-        state = dict(current, locked=locked)
+        # The web UI shows an on/off switch for an active buzzer, which has one loudness.
+        state = dict(current, locked=locked,
+                     buzzer_type=buzzer_config.get("type", DEFAULT_BUZZER_TYPE))
         if state != applied.get("state") or not applied.get("published"):
             applied["state"] = state
             applied["published"] = status.connected
@@ -1190,7 +1195,7 @@ def main() -> None:
     threading.Thread(target=watch_button, name="button", daemon=True).start()
 
     print(f"psc-statusd: start button = BCM {button['pin']}, "
-          f"buzzer = BCM {buzzer_config.get('pin', 13)} ({buzzer_config.get('type', 'passive')})", flush=True)
+          f"buzzer = BCM {buzzer_config.get('pin', 13)} ({buzzer_config.get('type', DEFAULT_BUZZER_TYPE)})", flush=True)
     try:
         while not stop.is_set():
             if leds is not None:
