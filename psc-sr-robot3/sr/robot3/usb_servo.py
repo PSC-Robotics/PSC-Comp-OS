@@ -355,7 +355,8 @@ class USBServoBoard(Board):
 
     def __init__(self, bus: CP2112Bus, address: int, asset_tag: str) -> None:
         self._bus = bus
-        self._driver = ServoDriver(bus._reserve(address, SERVO_DRIVER_USER))
+        # Found by find_servo_drivers, and logged as the board, so not announced again
+        self._driver = ServoDriver(bus._reserve(address, SERVO_DRIVER_USER), announce=False)
         self._identity = BoardIdentity(
             manufacturer='PSC Robotics',
             board_type=self.get_board_type(),

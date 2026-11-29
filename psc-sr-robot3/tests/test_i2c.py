@@ -760,3 +760,13 @@ def test_bus_pins_are_released_when_code_ends(wires, monkeypatch):
         function()
     assert chip.registers[0xFD] == 0x10
     assert sorted(wires.cleaned) == [23, 24]
+
+
+@pytest.mark.parametrize("announce", [True, False])
+def test_servo_driver_found_message(bus, monkeypatch, caplog, announce):
+    """A servo board's driver isn't announced again: the board was logged when found."""
+    monkeypatch.setattr(atexit, 'register', lambda fn: None)
+    driver = ServoDriver(bus.device(0x40), sleep=lambda secs: None, announce=announce)
+    with caplog.at_level('INFO'):
+        driver.servos[0].position = 0
+    assert ("Servo driver found" in caplog.text) == announce

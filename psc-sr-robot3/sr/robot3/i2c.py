@@ -628,12 +628,20 @@ class ServoDriver:
 
     :param device: The driver's I2C device.
     :param sleep: Waits a number of seconds; replaced in tests.
+    :param announce: Log when the driver is found. A servo board's driver was already found,
+        and logged, when the robot started.
     """
-    __slots__ = ('_device', '_sleep', '_started', '_servos')
+    __slots__ = ('_device', '_sleep', '_started', '_servos', '_announce')
 
-    def __init__(self, device: I2CDevice, sleep: Callable[[float], None] = time.sleep) -> None:
+    def __init__(
+        self,
+        device: I2CDevice,
+        sleep: Callable[[float], None] = time.sleep,
+        announce: bool = True,
+    ) -> None:
         self._device = device
         self._sleep = sleep
+        self._announce = announce
         self._started = False
         self._servos = ServoPorts(
             tuple(DriverServo(self, port) for port in range(NUM_DRIVER_SERVOS)))
@@ -664,7 +672,8 @@ class ServoDriver:
         self._sleep(0.001)  # The oscillator takes up to 500µs to start.
         self._started = True
         atexit.register(self._stop)
-        LOGGER.info(f"Servo driver found at I2C address {device.address:#04x}")
+        if self._announce:
+            LOGGER.info(f"Servo driver found at I2C address {device.address:#04x}")
 
     def _stop(self) -> None:
         try:
