@@ -25,6 +25,10 @@ _announcer: Optional[Callable[[str], None]] = None
 _driven_pins: list[int] = []
 _driven_lock = threading.Lock()
 
+NEEDS_FIRMWARE_8 = (
+    "needs version 8 or later of the PSC Arduino firmware, which moves several stepper "
+    "motors at once; upload the latest firmware to the Arduino")
+
 
 def set_announcer(announcer: Optional[Callable[[str], None]]) -> None:
     """Set the function that publishes the Pi pins DC motors drive, and announce none."""
@@ -120,8 +124,9 @@ class Stepper:
     A stepper motor connected through a step/direction driver, such as an A4988.
 
     The motor counts the steps it has moved in ``position``. Speeds are in steps per
-    second. On the Arduino, moves wait until the motor has finished moving, one motor
-    at a time, without acceleration: see :class:`BrainStepper` for the brain board's.
+    second. This is a stepper on an Arduino with firmware before version 8: moves wait
+    until the motor has finished moving, one motor at a time, without acceleration.
+    See :class:`BrainStepper`, and ``ArduinoStepper`` for firmware version 8.
 
     :param move_steps: Moves the motor (steps, direction, step delay in microseconds).
     :param max_steps: The most steps ``move_steps`` can move at once, for a step delay.
@@ -178,6 +183,31 @@ class Stepper:
             raise ValueError(f"{name} must be from {low:g} to {high:g} steps per second")
         return min(self._max_delay, max(self._min_delay, round(1_000_000 / speed)))
 
+    @staticmethod
+    def _check_acceleration(value: Optional[float]) -> Optional[float]:
+        if value is not None and (
+            not isinstance(value, (int, float))
+            or isinstance(value, bool)
+            or not math.isfinite(value)
+            or not 1 <= value <= 1_000_000
+        ):
+            raise ValueError(
+                "acceleration must be None, or from 1 to 1000000 steps per second per second")
+        return None if value is None else float(value)
+
+    def _check_turning_speed(self, value: float) -> float:
+        """Check a speed to turn at, which may be negative; -1 to 1 is stopped."""
+        if (
+            not isinstance(value, (int, float))
+            or isinstance(value, bool)
+            or not math.isfinite(value)
+        ):
+            raise ValueError("speed must be a number of steps per second")
+        _low, high = self._speed_range()
+        if abs(value) > high:
+            raise ValueError(f"speed must be from {-high:g} to {high:g} steps per second")
+        return 0.0 if abs(value) < 1 else float(value)
+
     def _move_delay(self, speed: Optional[float], step_delay_us: Optional[int]) -> int:
         if speed is not None and step_delay_us is not None:
             raise ValueError("give speed or step_delay_us, not both")
@@ -225,31 +255,29 @@ class Stepper:
         """
         How quickly the motor speeds up and slows down, in steps per second per second.
 
-        ``None`` starts and stops at full speed. Only steppers on the brain board can
-        accelerate.
+        ``None`` starts and stops at full speed. Arduino firmware before version 8
+        can't accelerate.
         """
         return None
 
     @acceleration.setter
     def acceleration(self, value: Optional[float]) -> None:
         if value is not None:
-            raise ValueError("acceleration is only available for steppers on the brain board")
+            raise ValueError(f"acceleration {NEEDS_FIRMWARE_8}")
 
     @property
     def speed(self) -> float:
         """
         How fast the motor is turning, in steps per second; negative is backwards.
 
-        Setting it keeps the motor turning at that speed until it's changed: only
-        steppers on the brain board can do this.
+        Setting it keeps the motor turning at that speed until it's changed. Arduino
+        firmware before version 8 can't do this.
         """
         return 0.0
 
     @speed.setter
     def speed(self, value: float) -> None:
-        raise ValueError(
-            "setting speed is only available for steppers on the brain board; "
-            "use move() on the Arduino")
+        raise ValueError(f"setting speed {NEEDS_FIRMWARE_8}")
 
     @property
     def is_moving(self) -> bool:
@@ -304,8 +332,8 @@ class Stepper:
         :param steps: The number of steps to move. Negative steps move the other way.
         :param speed: The speed for this move, in steps per second. Defaults to
             ``max_speed``.
-        :param wait: Wait until the move has finished. Only the brain board can move
-            without waiting.
+        :param wait: Wait until the move has finished. Arduino firmware before version
+            8 can't move without waiting.
         :param step_delay_us: The time between steps for this move, in microseconds,
             instead of ``speed``.
         :raises ValueError: If the steps or speed are invalid.
@@ -313,9 +341,7 @@ class Stepper:
         self._check_steps(steps)
         delay = self._move_delay(speed, step_delay_us)
         if not wait:
-            raise ValueError(
-                "wait=False is only available for steppers on the brain board; "
-                "Arduino steppers move one at a time")
+            raise ValueError(f"wait=False {NEEDS_FIRMWARE_8}")
         direction = steps > 0
         remaining = abs(steps)
         chunk = self._max_steps(delay)
@@ -429,16 +455,9 @@ class BrainStepper(Stepper):
 
     @acceleration.setter
     def acceleration(self, value: Optional[float]) -> None:
-        if value is not None and (
-            not isinstance(value, (int, float))
-            or isinstance(value, bool)
-            or not math.isfinite(value)
-            or not 1 <= value <= 1_000_000
-        ):
-            raise ValueError(
-                "acceleration must be None, or from 1 to 1000000 steps per second per second")
+        checked = self._check_acceleration(value)
         with self._lock:
-            self._accel = None if value is None else float(value)
+            self._accel = checked
 
     @property
     def speed(self) -> float:
@@ -455,19 +474,9 @@ class BrainStepper(Stepper):
     @speed.setter
     @log_to_debug(setter=True)
     def speed(self, value: float) -> None:
-        if (
-            not isinstance(value, (int, float))
-            or isinstance(value, bool)
-            or not math.isfinite(value)
-        ):
-            raise ValueError("speed must be a number of steps per second")
-        _low, high = self._speed_range()
-        if abs(value) > high:
-            raise ValueError(f"speed must be from {-high:g} to {high:g} steps per second")
+        value = self._check_turning_speed(value)
         with self._lock:
             self._raise_error()
-            if abs(value) < 1:
-                value = 0.0
             if value == 0 and self._mode is None:
                 return
             self._mode = 'speed'
@@ -616,7 +625,9 @@ class BrainStepper(Stepper):
         # Slowing down, to |want| in the same direction, or to a stop
         floor = abs(want) if want != 0 and (v > 0) == (want > 0) else 0.0
         squared = v * v - 2 * accel
-        new = max(math.sqrt(squared) if squared > 0 else 0.0, floor)
+        # Speeds below sqrt(accel) count as stopped: rounding can leave a tiny speed
+        # that would wait seconds for its next step.
+        new = max(math.sqrt(squared) if squared > accel else 0.0, floor)
         return math.copysign(new, v) if new > 0 else 0.0
 
     def _plan(self) -> Optional[float]:
@@ -636,12 +647,15 @@ class BrainStepper(Stepper):
         if accel is None:
             return math.copysign(top, to_go) if to_go else None
         start = min(math.sqrt(2 * accel), top)
-        if to_go == 0 and abs(v) <= start:
+        # Arriving, slowed down: within one step's worth of slowing from a stop
+        if to_go == 0 and (abs(v) <= start or v * v <= 4 * accel):
             return None
         if to_go == 0 or (v != 0 and (v > 0) != (to_go > 0)):
             want = 0.0  # Going the wrong way, or past the end: slow down first
-        elif v * v / (2 * accel) >= abs(to_go):
-            want = 0.0  # Close enough to the end to start slowing down
+        elif v * v / (2 * accel) > abs(to_go) - 2:
+            # Close enough to the end to start slowing down. The margin of a step makes
+            # sure it never arrives too fast and overshoots, despite rounding.
+            want = 0.0
         else:
             want = math.copysign(top, to_go)
         new = self._ramp(v, want)

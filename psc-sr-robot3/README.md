@@ -95,7 +95,11 @@ serial port for bus servos (14, 15). A pin can only be used for one thing at a t
 
 As well as SR's `pins` and `ultrasound_measure()`, an Arduino with PSC's firmware drives
 motor drivers the same way as the brain board: `robot.arduino.dc_motor(in1_pin,
-in2_pin)` and `robot.arduino.stepper(step_pin, direction_pin)`.
+in2_pin)`, `robot.arduino.servo(pin)` and `robot.arduino.stepper(step_pin,
+direction_pin)`. With firmware version 8 the Arduino steps up to 4 stepper motors itself,
+in the background, so its steppers have the same `speed`, `wait=False` and
+`acceleration` as the brain board's. If the robot code stops talking to it for 2 seconds,
+the Arduino stops its steppers.
 
 `stepper_move()` (on the brain board and the Arduino) is deprecated: use
 `stepper(step_pin, direction_pin).move(steps)`, which also counts the position.

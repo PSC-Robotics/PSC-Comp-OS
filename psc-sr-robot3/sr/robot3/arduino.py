@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import atexit
 import logging
+import threading
+import time
 import warnings
 from enum import Enum, IntEnum
 from types import MappingProxyType
@@ -13,7 +15,7 @@ from serial.tools.list_ports import comports
 from .exceptions import IncorrectBoardError
 from .logging import log_to_debug
 from .motor_board import MotorPower
-from .pin_motors import DCMotor, Stepper
+from .pin_motors import NEEDS_FIRMWARE_8, DCMotor, Stepper
 from .serial_wrapper import SerialWrapper
 from .utils import (
     IN_SIMULATOR, Board, BoardIdentity, float_bounds_check,
@@ -30,6 +32,16 @@ DEFAULT_STEP_DELAY_US = 1000
 STEPPER_PIN_COMMAND = 's'
 PWM_COMMAND = 'w'
 SERVO_COMMAND = 'e'
+BACKGROUND_STEPPER_COMMAND = 't'
+# Firmware version 8 steps up to 4 stepper motors itself, in the background.
+BACKGROUND_STEPPER_FW_VERSION = 8
+MAX_BACKGROUND_STEPPERS = 4
+MIN_BACKGROUND_DELAY_US = 50          # 20000 steps per second
+MAX_BACKGROUND_DELAY_US = 1_000_000   # 1 step per second
+# The firmware stops its steppers after 2 seconds without a command; while any move,
+# the library checks on them more often than that.
+STEPPER_KEEPALIVE_S = 0.5
+STEPPER_POLL_S = 0.02
 if IN_SIMULATOR:
     # Place each command on a new line in the simulator to simplify the implementation
     ENDLINE = '\n'
@@ -118,7 +130,10 @@ class Arduino(Board):
     :param serial_port: The serial port to connect to.
     :param initial_identity: The identity of the board, as reported by the USB descriptor.
     """
-    __slots__ = ('_serial_num', '_serial', '_pins', '_identity', '_motors', '_claims')
+    __slots__ = (
+        '_serial_num', '_serial', '_pins', '_identity', '_motors', '_claims', '_keepalive',
+        '_keepalive_lock', '_keepalive_stop',
+    )
 
     @staticmethod
     def get_board_type() -> str:
@@ -157,6 +172,9 @@ class Arduino(Board):
         # Motors by kind and pins, and which motor uses each pin.
         self._motors: dict[tuple, object] = {}
         self._claims: dict[int, tuple] = {}
+        self._keepalive: Optional[threading.Thread] = None
+        self._keepalive_lock = threading.Lock()
+        self._keepalive_stop = False
 
         self._identity = self.identify()
         # Arduino board type is not validated to allow for custom firmwares
@@ -553,30 +571,47 @@ class Arduino(Board):
         *,
         max_speed: Optional[float] = None,
         step_delay_us: Optional[int] = None,
-        acceleration: None = None,
+        acceleration: Optional[float] = None,
     ) -> Stepper:
         """
         Get a stepper motor connected through a step/direction driver, such as an A4988.
 
-        Move it with ``move(steps)``; it counts its ``position`` in steps. Long moves
-        are split into several commands, so there is no limit on how long a move takes.
+        Move it with ``move(steps)``, or keep it turning with ``speed``; it counts its
+        ``position`` in steps. With firmware version 8 or later, the Arduino steps up to
+        4 motors itself, in the background, so they can move at once, as on the brain
+        board. Older firmware moves one motor at a time, waiting for each move.
         Asking for the same pins again returns the same motor.
 
         :param step_pin: Arduino pin connected to the driver's STEP input.
         :param direction_pin: Arduino pin connected to the driver's DIR input.
         :param max_speed: The speed moves use when they don't give one, in steps per
-            second (100 to 500000). Defaults to 1000 for a new motor.
-        :param step_delay_us: The time between steps, in microseconds (2 to 10000),
-            instead of ``max_speed``.
-        :param acceleration: Not available on the Arduino; must be None.
+            second (1 to 20000; 100 to 500000 before firmware version 8). Defaults to
+            1000 for a new motor.
+        :param acceleration: How quickly the motor speeds up and slows down, in steps
+            per second per second. Defaults to None: start and stop at full speed.
+            Needs firmware version 8.
+        :param step_delay_us: The time between steps, in microseconds, instead of
+            ``max_speed``.
         :raises ValueError: If a pin is invalid or used by another motor.
+        :raises RuntimeError: If the Arduino already has 4 background steppers.
         """
-        if acceleration is not None:
-            raise ValueError("acceleration is only available for steppers on the brain board")
         if max_speed is not None and step_delay_us is not None:
             raise ValueError("give max_speed or step_delay_us, not both")
         key = ('stepper', step_pin, direction_pin)
-        if key not in self._motors:
+        background = self._firmware_version() >= BACKGROUND_STEPPER_FW_VERSION
+        if key not in self._motors and background:
+            self._claim(key, (step_pin, direction_pin), ('step_pin', 'direction_pin'))
+            try:
+                self._motors[key] = ArduinoStepper(self, step_pin, direction_pin)
+            except Exception:
+                del self._claims[step_pin], self._claims[direction_pin]
+                raise
+            if sum(isinstance(m, ArduinoStepper) for m in self._motors.values()) == 1:
+                atexit.register(self._stop_steppers)
+        elif key not in self._motors:
+            if acceleration is not None:
+                Stepper._check_acceleration(acceleration)
+                raise ValueError(f"acceleration {NEEDS_FIRMWARE_8}")
             self._claim(key, (step_pin, direction_pin), ('step_pin', 'direction_pin'))
 
             def move_steps(steps: int, direction: bool, delay: int) -> None:
@@ -596,7 +631,47 @@ class Arduino(Board):
             motor.max_speed = max_speed
         if step_delay_us is not None:
             motor.step_delay_us = step_delay_us
+        if acceleration is not None:
+            motor.acceleration = acceleration
         return motor
+
+    def _stop_steppers(self) -> None:
+        """Stop the background steppers while exiting. Registered as an exit handler."""
+        self._keepalive_stop = True
+        for motor in self._motors.values():
+            if isinstance(motor, ArduinoStepper):
+                try:
+                    motor._halt()
+                except Exception:
+                    logger.warning(f"Failed to stop {motor!r}.")
+
+    def _keep_steppers_alive(self) -> None:
+        """
+        While any background stepper moves, check on it every half second. As well as
+        noticing when moves finish, this tells the firmware the robot is still running:
+        it stops its steppers after 2 seconds without a command.
+        """
+        with self._keepalive_lock:
+            if self._keepalive is not None and self._keepalive.is_alive():
+                return
+            self._keepalive_stop = False
+            self._keepalive = threading.Thread(
+                target=self._keepalive_loop, name="arduino stepper keepalive", daemon=True)
+            self._keepalive.start()
+
+    def _keepalive_loop(self) -> None:
+        while not self._keepalive_stop:
+            time.sleep(STEPPER_KEEPALIVE_S)
+            moving = False
+            for motor in list(self._motors.values()):
+                if isinstance(motor, ArduinoStepper):
+                    try:
+                        moving = motor._query()[1] or moving
+                    except Exception:
+                        logger.debug("Failed to check an Arduino stepper", exc_info=True)
+                        return
+            if not moving:
+                return
 
     @log_to_debug
     def servo(self, pin: int) -> ArduinoServo:
@@ -643,6 +718,236 @@ class Arduino(Board):
 
     def __repr__(self) -> str:
         return f"<{self.__class__.__qualname__}: {self._serial}>"
+
+
+class ArduinoStepper(Stepper):
+    """
+    A stepper motor that the Arduino steps itself, in the background (firmware version
+    8 and later), with the same controls as a stepper on the brain board.
+
+    Several motors can move at once, moves can carry on while the code does other
+    things (``wait=False``), a motor can keep turning at a ``speed``, and moves can
+    speed up and slow down with an ``acceleration``. The Arduino keeps count of the
+    position.
+
+    :param arduino: The Arduino the driver is connected to.
+    :param step_pin: Arduino pin connected to the driver's STEP input.
+    :param direction_pin: Arduino pin connected to the driver's DIR input.
+    """
+    __slots__ = ('_arduino', '_step_pin', '_direction_pin', '_step_id', '_accel', '_last')
+
+    def __init__(self, arduino: Arduino, step_pin: int, direction_pin: int) -> None:
+        super().__init__(
+            self._no_move_steps, lambda _delay: 1, MIN_BACKGROUND_DELAY_US,
+            MAX_BACKGROUND_DELAY_US, DEFAULT_STEP_DELAY_US,
+            f"STEP=pin {step_pin} DIR=pin {direction_pin}",
+        )
+        self._arduino = arduino
+        self._step_pin = step_pin
+        self._direction_pin = direction_pin
+        self._step_id = arduino.map_pin_number(step_pin)
+        self._accel: Optional[float] = None
+        self._last = (0, False, 0)
+        self._configure()
+
+    @staticmethod
+    def _no_move_steps(steps: int, direction: bool, delay: int) -> None:
+        raise AssertionError("ArduinoStepper moves on the Arduino")  # pragma: no cover
+
+    def _send(self, action: str, arguments: str = '') -> str:
+        response = self._arduino._serial.query(
+            f"{BACKGROUND_STEPPER_COMMAND}{action}{self._step_id}{arguments}", endl=ENDLINE)
+        if response.startswith('NACK'):
+            message = response.removeprefix('NACK:')
+            if message == 'Too many steppers':
+                message = (f"an Arduino can drive up to {MAX_BACKGROUND_STEPPERS} stepper "
+                           "motors at once")
+            raise RuntimeError(
+                f"The Arduino couldn't control the stepper on pin {self._step_pin}: {message}")
+        return response
+
+    def _configure(self) -> None:
+        accel = 0 if self._accel is None else max(1, round(self._accel))
+        self._send('c', f"{self._arduino.map_pin_number(self._direction_pin)}{accel:07d}")
+
+    def _query(self) -> tuple[int, bool, int]:
+        """Ask the Arduino for the position, whether it's moving, and its speed."""
+        response = self._send('q')
+        try:
+            position, moving, speed = response.split(',')
+            self._last = (int(position), moving == '1', int(speed))
+        except ValueError:
+            raise RuntimeError(
+                f"Unexpected reply from the Arduino's stepper: {response!r}") from None
+        return self._last
+
+    def _halt(self) -> None:
+        self._send('k')
+
+    @property
+    def acceleration(self) -> Optional[float]:
+        """
+        How quickly the motor speeds up and slows down, in steps per second per second.
+
+        ``None`` (the default) starts and stops at full speed. Accelerating lets a
+        motor reach higher speeds without skipping steps: try 1000 to 5000.
+        """
+        return self._accel
+
+    @acceleration.setter
+    def acceleration(self, value: Optional[float]) -> None:
+        self._accel = self._check_acceleration(value)
+        self._configure()
+
+    @property
+    def speed(self) -> float:
+        """
+        How fast the motor is turning, in steps per second; negative is backwards.
+
+        Setting it starts the motor turning at that speed, and the code carries on.
+        It keeps turning until the speed is changed, set to 0, or a move is given.
+        Speeds between -1 and 1 stop the motor. With an ``acceleration``, the motor
+        speeds up or slows down to the new speed.
+        """
+        return float(self._query()[2])
+
+    @speed.setter
+    @log_to_debug(setter=True)
+    def speed(self, value: float) -> None:
+        value = self._check_turning_speed(value)
+        speed = round(value)
+        self._send('s', f"{'-' if speed < 0 else '+'}{abs(speed):05d}")
+        if speed:
+            self._arduino._keep_steppers_alive()
+
+    @property
+    def is_moving(self) -> bool:
+        """Whether the motor is moving, or slowing down to stop."""
+        return self._query()[1]
+
+    @property
+    @log_to_debug
+    def position(self) -> int:
+        """
+        The number of steps moved since the motor was created or the position was set.
+
+        Positive steps are counted up and negative steps down.
+        """
+        return self._query()[0]
+
+    @position.setter
+    @log_to_debug(setter=True)
+    def position(self, value: int) -> None:
+        """
+        Set the current position, for example to 0 when the motor reaches a limit switch.
+
+        :param value: The position, in steps.
+        :raises RuntimeError: If the motor is moving.
+        """
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise ValueError("position must be an integer")
+        self._check_position(value)
+        try:
+            self._send('p', f"{'-' if value < 0 else '+'}{abs(value):09d}")
+        except RuntimeError as error:
+            if 'Moving' in str(error):
+                raise RuntimeError(
+                    "the position can't be set while the motor is moving") from None
+            raise
+
+    @staticmethod
+    def _check_position(position: int) -> None:
+        if abs(position) > 999_999_999:
+            raise ValueError("positions must be from -999999999 to 999999999 steps")
+
+    def wait(self) -> None:
+        """
+        Wait until the motor has finished moving.
+
+        A motor turning at a ``speed`` never finishes, so this waits until the speed
+        is set to 0 from another thread.
+        """
+        while self._query()[1]:
+            time.sleep(STEPPER_POLL_S)
+
+    @log_to_debug
+    def stop(self) -> None:
+        """
+        Stop the motor, slowing down first with an ``acceleration``, and wait until it
+        has stopped.
+        """
+        if self._accel is None:
+            self._halt()
+        else:
+            self._send('s', '+00000')
+            self.wait()
+
+    def _start_move(self, target: int, speed: Optional[float], step_delay_us: Optional[int],
+                    wait: bool) -> None:
+        self._check_position(target)
+        delay = self._move_delay(speed, step_delay_us)
+        top = max(1, round(1_000_000 / delay))
+        self._send('m', f"{'-' if target < 0 else '+'}{abs(target):09d}{top:05d}")
+        self._arduino._keep_steppers_alive()
+        if wait:
+            self.wait()
+
+    @log_to_debug
+    def move(
+        self,
+        steps: int,
+        *,
+        speed: Optional[float] = None,
+        wait: bool = True,
+        step_delay_us: Optional[int] = None,
+    ) -> None:
+        """
+        Move the motor by a number of steps, from where it is now.
+
+        Positive steps drive the direction pin high, and negative steps drive it low.
+        This replaces any move in progress, or a ``speed``.
+
+        :param steps: The number of steps to move. Negative steps move the other way.
+        :param speed: The top speed for this move, in steps per second. Defaults to
+            ``max_speed``.
+        :param wait: Wait until the move has finished. With ``wait=False`` the code
+            carries on while the motor moves: use ``wait()`` or ``is_moving`` to know
+            when it has finished.
+        :param step_delay_us: The time between steps for this move, in microseconds,
+            instead of ``speed``.
+        :raises ValueError: If the steps or speed are invalid.
+        """
+        self._check_steps(steps)
+        self._move_delay(speed, step_delay_us)  # Check before asking where it is
+        self._start_move(self._query()[0] + steps, speed, step_delay_us, wait)
+
+    @log_to_debug
+    def move_to(
+        self,
+        position: int,
+        *,
+        speed: Optional[float] = None,
+        wait: bool = True,
+        step_delay_us: Optional[int] = None,
+    ) -> None:
+        """
+        Move the motor to a position, in steps.
+
+        This replaces any move in progress, or a ``speed``.
+
+        :param position: The position to move to.
+        :param speed: The top speed for this move, in steps per second. Defaults to
+            ``max_speed``.
+        :param wait: Wait until the move has finished.
+        :param step_delay_us: The time between steps for this move, in microseconds,
+            instead of ``speed``.
+        """
+        self._check_steps(position, "position")
+        self._start_move(position, speed, step_delay_us, wait)
+
+    def __repr__(self) -> str:
+        return (f"<{self.__class__.__qualname__} {self._description} "
+                f"position={self._last[0]}>")
 
 
 class ArduinoServo:
