@@ -74,8 +74,10 @@ robot.brain.pins[17].digital_write(True)
 motor = robot.brain.dc_motor(in1_pin=23, in2_pin=24)   # e.g. a DRV8871
 motor.power = 0.5                                      # -1 to 1, BRAKE or COAST
 
-stepper = robot.brain.stepper(25, 26)        # step, direction
+stepper = robot.brain.stepper(25, 26, acceleration=2000)  # step, direction
 stepper.move(200)                            # also move_to() and position
+stepper.move(200, speed=500, wait=False)     # steps per second; carry on while it moves
+stepper.speed = 800                          # keep turning until the speed changes
 
 driver = robot.brain.servo_driver(sda=17, scl=27)      # a PCA9685
 driver.servos[0].position = 0.5                        # -1 to 1, or None to go limp

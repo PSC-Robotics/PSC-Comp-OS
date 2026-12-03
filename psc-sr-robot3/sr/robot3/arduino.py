@@ -547,7 +547,13 @@ class Arduino(Board):
 
     @log_to_debug
     def stepper(
-        self, step_pin: int, direction_pin: int, *, step_delay_us: Optional[int] = None,
+        self,
+        step_pin: int,
+        direction_pin: int,
+        *,
+        max_speed: Optional[float] = None,
+        step_delay_us: Optional[int] = None,
+        acceleration: None = None,
     ) -> Stepper:
         """
         Get a stepper motor connected through a step/direction driver, such as an A4988.
@@ -558,10 +564,17 @@ class Arduino(Board):
 
         :param step_pin: Arduino pin connected to the driver's STEP input.
         :param direction_pin: Arduino pin connected to the driver's DIR input.
+        :param max_speed: The speed moves use when they don't give one, in steps per
+            second (100 to 500000). Defaults to 1000 for a new motor.
         :param step_delay_us: The time between steps, in microseconds (2 to 10000),
-            when a move doesn't give one. Defaults to 1000 for a new motor.
+            instead of ``max_speed``.
+        :param acceleration: Not available on the Arduino; must be None.
         :raises ValueError: If a pin is invalid or used by another motor.
         """
+        if acceleration is not None:
+            raise ValueError("acceleration is only available for steppers on the brain board")
+        if max_speed is not None and step_delay_us is not None:
+            raise ValueError("give max_speed or step_delay_us, not both")
         key = ('stepper', step_pin, direction_pin)
         if key not in self._motors:
             self._claim(key, (step_pin, direction_pin), ('step_pin', 'direction_pin'))
@@ -579,6 +592,8 @@ class Arduino(Board):
             )
         motor = self._motors[key]
         assert isinstance(motor, Stepper)
+        if max_speed is not None:
+            motor.max_speed = max_speed
         if step_delay_us is not None:
             motor.step_delay_us = step_delay_us
         return motor

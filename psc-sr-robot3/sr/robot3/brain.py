@@ -19,7 +19,7 @@ from .i2c import (
 )
 from .leds import STATUS_CONFIG, BrainLED
 from .logging import log_to_debug
-from .pin_motors import DCMotor, Stepper, register_driven_pins
+from .pin_motors import BrainStepper, DCMotor, register_driven_pins
 from .start_button import BrainStartButton
 
 if sys.version_info >= (3, 11):
@@ -376,6 +376,9 @@ class Brain:
         return gpio
 
     def _cleanup(self) -> None:
+        for motor in list(self._motors.values()):
+            if isinstance(motor, BrainStepper):
+                motor._close()
         for pwm in self._pwms.values():
             try:
                 pwm.stop()  # type: ignore[attr-defined]
@@ -461,35 +464,63 @@ class Brain:
 
     @log_to_debug
     def stepper(
-        self, step_pin: int, direction_pin: int, *, step_delay_us: Optional[int] = None,
-    ) -> Stepper:
+        self,
+        step_pin: int,
+        direction_pin: int,
+        *,
+        max_speed: Optional[float] = None,
+        acceleration: Optional[float] = None,
+        step_delay_us: Optional[int] = None,
+    ) -> BrainStepper:
         """
         Get a stepper motor connected through a step/direction driver, such as an A4988.
 
-        Move it with ``move(steps)``; it counts its ``position`` in steps. Asking for
-        the same pins again returns the same motor.
+        Move it with ``move(steps)``, or keep it turning with ``speed``; it counts its
+        ``position`` in steps. Each motor moves in its own background thread, so several
+        can move at once. Asking for the same pins again returns the same motor.
 
         :param step_pin: BCM GPIO number connected to the driver's STEP input.
         :param direction_pin: BCM GPIO number connected to the driver's DIR input.
+        :param max_speed: The speed moves use when they don't give one, in steps per
+            second (1 to 20000). Defaults to 1000 for a new motor.
+        :param acceleration: How quickly the motor speeds up and slows down, in steps
+            per second per second. Defaults to None: start and stop at full speed.
         :param step_delay_us: The time between steps, in microseconds (50 to 1000000),
-            when a move doesn't give one. Defaults to 1000 for a new motor.
+            instead of ``max_speed``.
         :raises ValueError: If a pin is invalid, reserved or used by another motor.
         """
+        if max_speed is not None and step_delay_us is not None:
+            raise ValueError("give max_speed or step_delay_us, not both")
         key = ('stepper', step_pin, direction_pin)
         if key not in self._motors:
             self._claim(key, (step_pin, direction_pin), ('step_pin', 'direction_pin'))
 
-            def move_steps(steps: int, direction: bool, delay: int) -> None:
-                self._step(step_pin, direction_pin, steps, direction, delay)
+            def set_direction(forward: bool) -> None:
+                self._setup_output(step_pin)
+                gpio = self._setup_output(direction_pin)
+                gpio.output(direction_pin, gpio.HIGH if forward else gpio.LOW)
 
-            self._motors[key] = Stepper(
-                move_steps, lambda _delay: MAX_STEPS, MIN_STEP_DELAY_US, MAX_STEP_DELAY_US,
-                DEFAULT_STEP_DELAY_US, f"STEP=GPIO {step_pin} DIR=GPIO {direction_pin}",
+            def pulse() -> int:
+                gpio = self._setup_output(step_pin)
+                gpio.output(step_pin, gpio.HIGH)
+                high_ns = self._clock_ns()
+                self._wait_until(high_ns + STEP_PULSE_US * 1000)
+                gpio.output(step_pin, gpio.LOW)
+                return high_ns
+
+            self._motors[key] = BrainStepper(
+                set_direction, pulse, self._wait_until, self._clock_ns,
+                MIN_STEP_DELAY_US, MAX_STEP_DELAY_US, DEFAULT_STEP_DELAY_US,
+                DIRECTION_SETUP_US, f"STEP=GPIO {step_pin} DIR=GPIO {direction_pin}",
             )
         motor = self._motors[key]
-        assert isinstance(motor, Stepper)
+        assert isinstance(motor, BrainStepper)
+        if max_speed is not None:
+            motor.max_speed = max_speed
         if step_delay_us is not None:
             motor.step_delay_us = step_delay_us
+        if acceleration is not None:
+            motor.acceleration = acceleration
         return motor
 
     @log_to_debug
