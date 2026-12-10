@@ -101,6 +101,17 @@ in the background, so its steppers have the same `speed`, `wait=False` and
 `acceleration` as the brain board's. If the robot code stops talking to it for 2 seconds,
 the Arduino stops its steppers.
 
+Firmware version 9 also runs on ESP32 boards (ESP32, ESP32-S2, S3, C3, C6 and H2), which
+are used as `robot.arduino` too. Their pins are the GPIO numbers printed on the board: the
+firmware lists the ones that are free, leaving out the pins its flash memory, USB and serial
+port use, and `analog_read()` works on the pins its ADC can read, up to 3.3V.
+
+With firmware version 9 an Arduino also drives I2C devices, such as a PCA9685 servo
+driver: `robot.arduino.servo_driver().servos[0].position = 0.5`, on the board's own I2C
+pins (A4 and A5 on an Uno). An ESP32 can use any two free pins:
+`robot.arduino.servo_driver(sda=4, scl=5)`. Other devices use `robot.arduino.i2c_bus()`,
+which works like `robot.brain.i2c_bus()`; transfers are up to 32 bytes.
+
 `stepper_move()` (on the brain board and the Arduino) is deprecated: use
 `stepper(step_pin, direction_pin).move(steps)`, which also counts the position.
 

@@ -1,4 +1,7 @@
-"""Devices on I2C buses on the brain board's GPIO pins, including PCA9685 servo drivers."""
+"""
+Devices on I2C buses, including PCA9685 servo drivers: on the brain board's GPIO pins, or
+on an Arduino's I2C pins through its firmware.
+"""
 from __future__ import annotations
 
 import atexit
@@ -42,6 +45,16 @@ WIRING_HELP = (
 SOFTWARE_HALF_PERIOD_NS = 5_000
 # How long a device may hold the clock low to make the Pi wait.
 CLOCK_STRETCH_TIMEOUT_NS = 25_000_000
+
+# An Arduino's firmware sends or receives at most this many bytes at a time: the size
+# of the Uno's I2C buffer.
+ARDUINO_I2C_MAX_BYTES = 32
+# Errors the Arduino firmware gives as "E:<number>", numbered as Arduino's
+# Wire.endTransmission numbers them.
+ARDUINO_I2C_NO_REPLY = 2
+ARDUINO_I2C_DATA_REFUSED = 3
+ARDUINO_I2C_TIMED_OUT = 5
+ARDUINO_I2C_NOT_STARTED = 6
 
 DEFAULT_SERVO_DRIVER_ADDRESS = 0x40
 I2C_DEVICE_USER = "an I2C device"
@@ -141,6 +154,13 @@ class I2CBus:
     @property
     def _name(self) -> str:
         return "GPIO 2 and 3"
+
+    @property
+    def _address_help(self) -> str:
+        return (
+            "change this device's address, or connect it to two other pins and use "
+            "robot.brain.i2c_bus(sda=..., scl=...)."
+        )
 
     def _open(self) -> int:
         if self._fd is not None:
@@ -283,9 +303,7 @@ class I2CBus:
         if current != user:
             raise ValueError(
                 f"I2C address {address:#04x} on {self._name} is already used by {current}. "
-                "Devices on the same pins need different addresses: change this device's "
-                "address, or connect it to two other pins and use "
-                "robot.brain.i2c_bus(sda=..., scl=...)."
+                f"Devices on the same pins need different addresses: {self._address_help}"
             )
         if address not in self._devices:
             self._devices[address] = I2CDevice(self, address)
@@ -444,6 +462,133 @@ class SoftwareI2CBus(I2CBus):
 
     def __repr__(self) -> str:
         return f"<{self.__class__.__qualname__} SDA=GPIO {self._sda} SCL=GPIO {self._scl}>"
+
+
+class ArduinoI2CBus(I2CBus):
+    """
+    An Arduino's I2C bus, driven by its firmware over USB. Get one with
+    ``robot.arduino.i2c_bus()``.
+
+    :param query: Sends an I2C command to the Arduino's firmware and returns the reply.
+    :param sda: The Arduino pin number of the data pin.
+    :param scl: The Arduino pin number of the clock pin.
+    :param pin_name: The name of a pin as printed on the board, such as "A4".
+    """
+    __slots__ = ('_query', '_sda', '_scl', '_pin_name', '_lock')
+
+    def __init__(
+        self, query: Callable[[str], str], sda: int, scl: int,
+        pin_name: Callable[[int], str] = str,
+    ) -> None:
+        super().__init__()
+        self._query = query
+        self._sda = sda
+        self._scl = scl
+        self._pin_name = pin_name
+        self._lock = threading.Lock()
+
+    @property
+    def sda(self) -> int:
+        """The Arduino pin number of the data pin."""
+        return self._sda
+
+    @property
+    def scl(self) -> int:
+        """The Arduino pin number of the clock pin."""
+        return self._scl
+
+    @property
+    def _pins(self) -> str:
+        return f"{self._pin_name(self._sda)} (SDA) and {self._pin_name(self._scl)} (SCL)"
+
+    @property
+    def _wiring_help(self) -> str:
+        return (
+            f"Check the device is on the Arduino's pins {self._pins}, has power, and "
+            "shares a ground with the Arduino."
+        )
+
+    @property
+    def _name(self) -> str:
+        return "the Arduino's I2C bus"
+
+    @property
+    def _address_help(self) -> str:
+        return "change this device's address."
+
+    def _start(self) -> None:
+        """
+        Start the bus on the Arduino.
+
+        :raises RuntimeError: If the firmware refuses the pins.
+        """
+        self._query(f"b{chr(self._sda + ord('a'))}{chr(self._scl + ord('a'))}")
+
+    def _ask(self, command: str) -> str:
+        """Send a command, starting the bus again if the Arduino has reset since."""
+        with self._lock:
+            reply = self._query(command)
+            if reply == f"E:{ARDUINO_I2C_NOT_STARTED}":
+                self._start()
+                reply = self._query(command)
+        return reply
+
+    @staticmethod
+    def _error(reply: str, address: int) -> Exception:
+        try:
+            code = int(reply[2:]) if reply.startswith("E:") else None
+        except ValueError:
+            code = None
+        if code == ARDUINO_I2C_NO_REPLY:
+            return OSError(EREMOTEIO, "Remote I/O error")
+        if code == ARDUINO_I2C_DATA_REFUSED:
+            return I2CError(
+                f"The I2C device at {address:#04x} didn't accept the data sent to it.")
+        if code == ARDUINO_I2C_TIMED_OUT:
+            return OSError(errno.ETIMEDOUT, "the bus timed out")
+        if code is not None:
+            return OSError(errno.EBUSY, "the Arduino found a fault on the bus")
+        return I2CError(f"The Arduino gave an unexpected I2C reply: {reply!r}")
+
+    def _raw_transfer(self, address: int, *messages: Union[bytes, int]) -> list[bytes]:
+        results = []
+        index = 0
+        while index < len(messages):
+            # A write, a read, or a write then a read, which the firmware does in one go.
+            part = messages[index]
+            write, read = (part, 0) if isinstance(part, bytes) else (b'', part)
+            index += 1
+            if write and index < len(messages) and not isinstance(messages[index], bytes):
+                read = messages[index]  # type: ignore[assignment]
+                index += 1
+            if len(write) > ARDUINO_I2C_MAX_BYTES or read > ARDUINO_I2C_MAX_BYTES:
+                raise ValueError(
+                    f"An Arduino sends or receives at most {ARDUINO_I2C_MAX_BYTES} bytes of "
+                    "I2C data at a time"
+                )
+            reply = self._ask(f"x{address:02x}{len(write):02x}{write.hex()}{read:02x}")
+            if read == 0 and reply == "OK":
+                continue
+            if read and reply.startswith("R:") and len(reply) == 2 + 2 * read:
+                try:
+                    results.append(bytes.fromhex(reply[2:]))
+                    continue
+                except ValueError:
+                    pass
+            raise self._error(reply, address)
+        return results
+
+    def _find_devices(self) -> list[int]:
+        reply = self._ask("f")
+        if reply.startswith("E:"):
+            raise self._error(reply, 0)
+        try:
+            return [int(address, 16) for address in reply.split(",") if address]
+        except ValueError:
+            raise I2CError(f"The Arduino gave an unexpected I2C reply: {reply!r}") from None
+
+    def __repr__(self) -> str:
+        return f"<{self.__class__.__qualname__} {self._pins}>"
 
 
 class I2CDevice:

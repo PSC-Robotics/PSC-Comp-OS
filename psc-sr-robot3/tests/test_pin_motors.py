@@ -302,3 +302,20 @@ def test_arduino_servo_after_dc_motor_on_timer_pins(monkeypatch) -> None:
     with pytest.raises(ValueError, match="pins 9 and 10"):
         arduino.servo(3)
     atexit.unregister(arduino._stop_dc_motors)
+
+
+def test_esp32_servos_and_dc_motors_share_no_timer(monkeypatch) -> None:
+    serial = MockSerialWrapper([
+        ("v", "SRcustom:9"), ("m", "3300"),
+        ("b", "esp32c3:0,1,2,3,4,5,6,7,8,9,10,20,21:0,1,2,3,4"),
+    ])
+    monkeypatch.setattr("sr.robot3.arduino.SerialWrapper", serial)
+    arduino = Arduino("test://", initial_identity=BoardIdentity(asset_tag="TEST"))
+    arduino.servo(3)
+    serial._add_responses([("wj000", "OK"), ("wk000", "OK")])
+    arduino.dc_motor(9, 10)
+    with pytest.raises(ValueError, match="Invalid in1 pin"):
+        arduino.dc_motor(11, 5)
+    atexit.unregister(arduino._stop_servos)
+    atexit.unregister(arduino._stop_dc_motors)
+    assert serial.request_index == len(serial.responses)

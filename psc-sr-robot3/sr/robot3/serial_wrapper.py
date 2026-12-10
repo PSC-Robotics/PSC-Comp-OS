@@ -83,6 +83,9 @@ def retry(
 
 
 class SerialWrapper:
+    # How commands are turned into bytes. Arduino uses latin-1 for ESP32 pins past 29.
+    encoding = 'utf-8'
+
     def __init__(
         self,
         port: str,
@@ -154,7 +157,7 @@ class SerialWrapper:
                 if data is not None:
                     logger.log(TRACE, f'Serial write - {data!r}')
                     cmd = data + endl
-                    self.serial.write(cmd.encode())
+                    self.serial.write(cmd.encode(self.encoding))
 
                 response = self.serial.readline()
                 try:

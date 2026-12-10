@@ -353,3 +353,66 @@ def test_arduino_analog_reference(monkeypatch, version, requests, full_scale) ->
 def test_more_arduino_boards_are_detected(vid, pid) -> None:
     from sr.robot3.arduino import SUPPORTED_VID_PIDS
     assert (vid, pid) in SUPPORTED_VID_PIDS
+
+
+C3_PINS = "esp32c3:0,1,2,3,4,5,6,7,8,9,10,20,21:0,1,2,3,4"
+
+
+@pytest.mark.parametrize(
+    ("vid", "pid"), [(0x303A, 0x1001), (0x303A, 0x0002), (0x303A, 0x81FB)])
+def test_esp32_native_usb_is_detected(monkeypatch, vid, pid) -> None:
+    from sr.robot3.arduino import SUPPORTED_VIDS
+    assert vid in SUPPORTED_VIDS
+
+
+def make_board(monkeypatch, version: str, requests: list) -> tuple[Arduino, MockSerialWrapper]:
+    serial_wrapper = MockSerialWrapper([("v", version), *requests])
+    monkeypatch.setattr('sr.robot3.arduino.SerialWrapper', serial_wrapper)
+    board = Arduino('test://', initial_identity=BoardIdentity(asset_tag='TEST123'))
+    return board, serial_wrapper
+
+
+def test_esp32_uses_the_pins_it_lists(monkeypatch) -> None:
+    # Firmware 9 on an ESP32 lists its pins, which are its GPIO numbers
+    board, serial_wrapper = make_board(
+        monkeypatch, "SRcustom:9", [("m", "3300"), ("b", C3_PINS)])
+    assert board._board_name == "esp32c3"
+    assert len(board.pins) == 22
+    assert serial_wrapper.encoding == 'latin-1'
+    for pin in (*range(0, 11), 20, 21):
+        board.pins[pin]._check_if_disabled()
+    for pin in range(11, 20):
+        with pytest.raises(IOError, match=f"Pin {pin} isn't on this board"):
+            board.pins[pin].mode = GPIOPinMode.OUTPUT
+    with pytest.raises(ValueError, match="Invalid step pin"):
+        board.stepper(12, 2)
+    with pytest.raises(IOError, match="analog"):
+        board.pins[5].analog_read()
+
+    serial_wrapper._add_responses([("ia", ""), ("aa", "1023"), ("ou", ""), ("hu", "")])
+    board.pins[0].mode = GPIOPinMode.INPUT
+    assert board.pins[0].analog_read() == pytest.approx(3.3)
+    board.pins[20].mode = GPIOPinMode.OUTPUT
+    board.pins[20].digital_write(True)
+    assert serial_wrapper.request_index == len(serial_wrapper.responses)
+
+
+def test_esp32_pins_past_29_are_sent_as_single_bytes(monkeypatch) -> None:
+    board, serial_wrapper = make_board(
+        monkeypatch, "SRcustom:9", [("m", "3300"), ("b", "esp32:2,4,5,25,32,33,39:32,33,39")])
+    assert len(board.pins) == 40
+    assert board.map_pin_number(39) == chr(ord('a') + 39)
+    assert chr(ord('a') + 39).encode(serial_wrapper.encoding) == bytes([ord('a') + 39])
+    assert board.pins[39]._supports_analog
+    assert not board.pins[25]._supports_analog
+
+
+def test_uno_on_firmware_9_keeps_uno_pins(monkeypatch) -> None:
+    board, serial_wrapper = make_board(
+        monkeypatch, "SRcustom:9", [("m", "5000"), ("b", "arduino")])
+    assert board._board_name == "arduino"
+    assert len(board.pins) == 20
+    for pin in range(2, 20):
+        board.pins[pin]._check_if_disabled()
+    assert board._servo_timer_pins == (9, 10)
+    assert serial_wrapper.request_index == len(serial_wrapper.responses)

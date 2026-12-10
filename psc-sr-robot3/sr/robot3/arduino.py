@@ -12,7 +12,11 @@ from typing import Optional
 
 from serial.tools.list_ports import comports
 
-from .exceptions import IncorrectBoardError
+from .exceptions import I2CError, IncorrectBoardError
+from .i2c import (
+    DEFAULT_SERVO_DRIVER_ADDRESS,
+    SERVO_DRIVER_USER, ArduinoI2CBus, ServoDriver,
+)
 from .logging import log_to_debug
 from .motor_board import MotorPower
 from .pin_motors import NEEDS_FIRMWARE_8, DCMotor, Stepper
@@ -33,6 +37,7 @@ STEPPER_PIN_COMMAND = 's'
 PWM_COMMAND = 'w'
 SERVO_COMMAND = 'e'
 BACKGROUND_STEPPER_COMMAND = 't'
+I2C_COMMAND = 'c'
 # Firmware version 8 steps up to 4 stepper motors itself, in the background.
 BACKGROUND_STEPPER_FW_VERSION = 8
 MAX_BACKGROUND_STEPPERS = 4
@@ -73,6 +78,9 @@ SUPPORTED_VID_PIDS = {
     # Ruggeduino
     (0x10C4, 0xEA60), (0x16D0, 0x0613),
 }
+# Boards whose USB is the ESP32 chip's own, with any product ID: ESP32-S2, S3, C3,
+# C6 and H2 boards. Other ESP32 boards use USB chips such as the CH340, above.
+SUPPORTED_VIDS = {0x303A}
 
 # Firmware from this version reports its analog reference voltage ('m' command).
 ANALOG_REFERENCE_FW_VERSION = 5
@@ -89,6 +97,11 @@ SERVO_TIMER_HELP = (
     "and 10, so pins 9 and 10 can't drive DC motors while a servo is in use. Use pins 3, 5, "
     "6 or 11 for DC motors.")
 DEFAULT_ANALOG_REFERENCE_V = 5.0
+# Firmware from this version reports the board's name ('b' command), and on an
+# ESP32 its pins: "esp32c3:0,1,2,...:0,1,2,3,4", the usable pins then the analog ones.
+BOARD_NAME_FW_VERSION = 9
+# Firmware from this version drives I2C devices, such as PCA9685 servo drivers.
+I2C_FW_VERSION = 9
 
 
 class GPIOPinMode(str, Enum):
@@ -125,14 +138,16 @@ class Arduino(Board):
     The Arduino board interface.
 
     This is intended to be used with Arduino boards running the SR or PSC
-    firmware. Pins are numbered like an Uno (2-13, A0-A5) on every board.
+    firmware. Pins are numbered like an Uno (2-13, A0-A5) on every Arduino. On an ESP32
+    they're the GPIO numbers printed on the board.
 
     :param serial_port: The serial port to connect to.
     :param initial_identity: The identity of the board, as reported by the USB descriptor.
     """
     __slots__ = (
         '_serial_num', '_serial', '_pins', '_identity', '_motors', '_claims', '_keepalive',
-        '_keepalive_lock', '_keepalive_stop',
+        '_keepalive_lock', '_keepalive_stop', '_board_name', '_servo_timer_pins', '_i2c',
+        '_servo_drivers',
     )
 
     @staticmethod
@@ -175,6 +190,8 @@ class Arduino(Board):
         self._keepalive: Optional[threading.Thread] = None
         self._keepalive_lock = threading.Lock()
         self._keepalive_stop = False
+        self._i2c: Optional[ArduinoI2CBus] = None
+        self._servo_drivers: dict[int, ServoDriver] = {}
 
         self._identity = self.identify()
         # Arduino board type is not validated to allow for custom firmwares
@@ -183,6 +200,42 @@ class Arduino(Board):
         self._serial.set_identity(self._identity)
 
         analog_reference = self._read_analog_reference()
+        for pin in self._pins:
+            pin._analog_reference = analog_reference
+
+        self._board_name = ''
+        self._servo_timer_pins: tuple[int, ...] = SERVO_TIMER_PINS
+        if self._firmware_version() >= BOARD_NAME_FW_VERSION:
+            self._read_board_pins(analog_reference)
+
+    def _read_board_pins(self, analog_reference: float) -> None:
+        """
+        Ask firmware version 9 or later which board it's on.
+
+        An ESP32 also lists its pins, which are its GPIO numbers, so they replace the
+        Uno's. Its servos don't share a timer with pins 9 and 10.
+        """
+        fields = self._serial.query('b', endl=ENDLINE).strip().split(':')
+        self._board_name = fields[0]
+        if len(fields) < 3:
+            return
+
+        def pin_list(field: str) -> set[int]:
+            return {int(pin) for pin in field.split(',') if pin.strip()}
+
+        usable, analog = pin_list(fields[1]), pin_list(fields[2])
+        if not usable:
+            return
+        # GPIO numbers past 29 are sent as bytes beyond ASCII
+        self._serial.encoding = 'latin-1'
+        self._servo_timer_pins = ()
+        self._pins = tuple(
+            Pin(
+                self._serial, index, supports_analog=index in analog,
+                disabled=False if index in usable else f"Pin {index} isn't on this board",
+            )
+            for index in range(max(usable) + 1)
+        )
         for pin in self._pins:
             pin._analog_reference = analog_reference
 
@@ -276,7 +329,8 @@ class Arduino(Board):
         ignored_serials: Optional[list[str]] = None,
     ) -> MappingProxyType[str, Arduino]:
         """
-        Discover the connected Arduinos, by matching the USB descriptor to SUPPORTED_VID_PIDS.
+        Discover the connected Arduinos, by matching the USB descriptor to SUPPORTED_VID_PIDS
+        or SUPPORTED_VIDS.
 
         :param manual_boards: A list of manually specified board port strings,
             defaults to None
@@ -291,7 +345,7 @@ class Arduino(Board):
             ignored_serials = []
         serial_ports = comports()
         for port in serial_ports:
-            if (port.vid, port.pid) in SUPPORTED_VID_PIDS:
+            if (port.vid, port.pid) in SUPPORTED_VID_PIDS or port.vid in SUPPORTED_VIDS:
                 # Create board identity from USB port info
                 initial_identity = get_USB_identity(port)
                 if initial_identity.asset_tag in ignored_serials:
@@ -452,7 +506,7 @@ class Arduino(Board):
         for pin in (step_pin, direction_pin):
             owner = self._claims.get(pin)
             if owner is not None and owner[0] != 'stepper':
-                raise ValueError(f"Pin {pin} is already used by another motor or servo")
+                raise ValueError(f"Pin {pin} is already used by {self._describe(owner)}")
 
         try:
             step_pin_id = self.map_pin_number(step_pin)
@@ -496,18 +550,24 @@ class Arduino(Board):
         self._stepper_move(
             step_pin, direction_pin, steps, direction=direction, step_delay_us=step_delay_us)
 
+    @staticmethod
+    def _describe(owner: tuple) -> str:
+        if owner[0] == 'i2c':
+            return "the I2C bus"
+        return "another motor or servo"
+
     def _claim(self, key: tuple, pins: tuple[int, ...], names: tuple[str, ...]) -> None:
         for pin, name in zip(pins, names):
+            # Checked first, as the I2C bus's pins can't be used for anything else.
+            owner = self._claims.get(pin) if isinstance(pin, int) else None
+            if owner is not None and owner != key:
+                raise ValueError(f"Pin {pin} is already used by {self._describe(owner)}")
             try:
                 self.map_pin_number(pin)
             except (TypeError, ValueError):
                 raise ValueError(f"Invalid {name.replace('_', ' ')} provided") from None
         if len(set(pins)) != len(pins):
             raise ValueError(f"{' and '.join(names)} must be different")
-        for pin in pins:
-            owner = self._claims.get(pin)
-            if owner is not None and owner != key:
-                raise ValueError(f"Pin {pin} is already used by another motor or servo")
         for pin in pins:
             self._claims[pin] = key
 
@@ -544,7 +604,7 @@ class Arduino(Board):
         """
         key = ('dc', in1_pin, in2_pin)
         if key not in self._motors:
-            if self._uses_servos() and {in1_pin, in2_pin} & set(SERVO_TIMER_PINS):
+            if self._uses_servos() and {in1_pin, in2_pin} & set(self._servo_timer_pins):
                 raise ValueError(SERVO_TIMER_HELP)
             self._claim(key, (in1_pin, in2_pin), ('in1_pin', 'in2_pin'))
             if self._firmware_version() < PWM_FW_VERSION:
@@ -679,18 +739,20 @@ class Arduino(Board):
         Get a normal PWM servo, such as an SG90, with its signal wire on a pin.
 
         Set its ``position`` from -1 to 1, or to None to let it go limp, as on the servo
-        board. Up to 12 servos can be used. Asking for the same pin again returns the same
+        board. Up to 12 servos can be used (on an ESP32, as many as its PWM channels: 6 on
+        a C3, shared with DC motors). Asking for the same pin again returns the same
         servo. Servos go limp when your code ends.
 
         :param pin: The Arduino pin connected to the servo's signal wire, from 2 to 13 or A0
-            to A5.
+            to A5 (on an ESP32, its GPIO number).
         :raises ValueError: If the pin is invalid or used by a motor, or a DC motor uses
             pin 9 or 10.
         :raises RuntimeError: If the Arduino's firmware is too old for servos.
         """
         key = ('servo', pin)
         if key not in self._motors:
-            if any(isinstance(motor, DCMotor) and set(motor_key[1:]) & set(SERVO_TIMER_PINS)
+            timer_pins = set(self._servo_timer_pins)
+            if any(isinstance(motor, DCMotor) and set(motor_key[1:]) & timer_pins
                    for motor_key, motor in self._motors.items()):
                 raise ValueError(SERVO_TIMER_HELP)
             self._claim(key, (pin,), ('pin',))
@@ -703,6 +765,121 @@ class Arduino(Board):
                 atexit.register(self._stop_servos)
             self._motors[key] = ArduinoServo(self, pin)
         return self._motors[key]  # type: ignore[return-value]
+
+    @property
+    def _is_esp32(self) -> bool:
+        return self._board_name.startswith('esp32')
+
+    def _pin_name(self, pin: int) -> str:
+        """A pin's name as printed on the board: "A4" on an Uno, "GPIO 8" on an ESP32."""
+        if self._is_esp32:
+            return f"GPIO {pin}"
+        if AnalogPins.A0 <= pin <= AnalogPins.A5:
+            return f"A{pin - AnalogPins.A0}"
+        return str(pin)
+
+    def _query_i2c(self, command: str) -> str:
+        return self._serial.query(I2C_COMMAND + command, endl=ENDLINE)
+
+    @log_to_debug
+    def i2c_bus(
+        self, *, sda: Optional[int] = None, scl: Optional[int] = None,
+    ) -> ArduinoI2CBus:
+        """
+        Get the Arduino's I2C bus, for I2C devices. Get a device on it with
+        ``bus.device(address)``.
+
+        Leave out ``sda`` and ``scl`` to use the board's own I2C pins: A4 (SDA) and A5
+        (SCL) on an Uno or Nano, 2 and 3 on a Leonardo, and 20 and 21 on a Mega or Due.
+        An ESP32 can use any two of its free pins instead, given as GPIO numbers. Each
+        Arduino has one I2C bus, so asking again returns the same bus. Devices share it
+        by having different addresses.
+
+        The bus's pins can't be used for anything else while your code runs.
+
+        :param sda: On an ESP32, the GPIO number of the data pin.
+        :param scl: On an ESP32, the GPIO number of the clock pin.
+        :raises ValueError: If a pin is invalid or used by a motor or servo, or the bus is
+            already on other pins.
+        :raises RuntimeError: If the Arduino's firmware is too old for I2C.
+        :raises I2CError: In the simulator, which has no I2C devices.
+        """
+        bus = self._i2c
+        if bus is not None:
+            if sda in (None, bus.sda) and scl in (None, bus.scl):
+                return bus
+            raise ValueError(
+                f"The Arduino's I2C bus is already on {bus._pins}, and an Arduino has one "
+                "I2C bus. Connect every I2C device to those pins, each with its own address."
+            )
+        if IN_SIMULATOR:
+            raise I2CError("I2C is only available on the robot, not in the simulator.")
+        if self._firmware_version() < I2C_FW_VERSION:
+            raise RuntimeError(
+                f"I2C needs Arduino firmware version {I2C_FW_VERSION} or later; "
+                "update its firmware")
+        try:
+            default_sda, default_scl = (int(pin) for pin in self._query_i2c('p').split(','))
+        except ValueError:
+            raise RuntimeError("The Arduino's firmware doesn't support I2C") from None
+        if not self._is_esp32 and (
+            sda not in (None, default_sda) or scl not in (None, default_scl)
+        ):
+            raise ValueError(
+                f"This Arduino's I2C pins are {self._pin_name(default_sda)} (SDA) and "
+                f"{self._pin_name(default_scl)} (SCL). Connect the device to them, and "
+                "leave out sda and scl."
+            )
+        sda = default_sda if sda is None else sda
+        scl = default_scl if scl is None else scl
+
+        key = ('i2c', sda, scl)
+        # A Mega's and a Due's I2C pins, 20 and 21, aren't numbered by the library.
+        claimed = [
+            (pin, name) for pin, name in ((sda, 'sda'), (scl, 'scl'))
+            if self._is_esp32 or not isinstance(pin, int) or pin < len(self._pins)
+        ]
+        self._claim(key, tuple(pin for pin, _ in claimed), tuple(name for _, name in claimed))
+        bus = ArduinoI2CBus(self._query_i2c, sda, scl, self._pin_name)
+        try:
+            bus._start()
+        except RuntimeError as error:
+            for pin, _ in claimed:
+                del self._claims[pin]
+            raise ValueError(str(error)) from None
+        for pin, name in claimed:
+            self._pins[pin]._disabled = (
+                f"Pin {self._pin_name(pin)} is the I2C bus's {name.upper()} pin")
+        self._i2c = bus
+        return bus
+
+    @log_to_debug
+    def servo_driver(
+        self,
+        *,
+        address: int = DEFAULT_SERVO_DRIVER_ADDRESS,
+        sda: Optional[int] = None,
+        scl: Optional[int] = None,
+    ) -> ServoDriver:
+        """
+        Get a PCA9685 servo driver connected to the Arduino's I2C pins.
+
+        Move its servos with ``driver.servos[port].position``, as on the brain board. It
+        uses the Arduino's I2C bus (see ``i2c_bus``), so other I2C devices can share the
+        pins. Asking for the same address again returns the same driver.
+
+        :param address: The driver's I2C address.
+        :param sda: On an ESP32, the GPIO number connected to the driver's SDA pin.
+        :param scl: On an ESP32, the GPIO number connected to the driver's SCL pin.
+        :raises ValueError: If the address or a pin is invalid, or the address is
+            already used by another device.
+        :raises RuntimeError: If the Arduino's firmware is too old for I2C.
+        """
+        bus = self.i2c_bus(sda=sda, scl=scl)
+        if address not in self._servo_drivers:
+            device = bus._reserve(address, SERVO_DRIVER_USER)
+            self._servo_drivers[address] = ServoDriver(device)
+        return self._servo_drivers[address]
 
     def _uses_servos(self) -> bool:
         return any(isinstance(motor, ArduinoServo) for motor in self._motors.values())
@@ -1049,13 +1226,14 @@ class Pin:
         serial: SerialWrapper,
         index: int,
         supports_analog: bool,
-        disabled: bool = False
+        disabled: bool | str = False
     ):
         self._serial = serial
         self._index = index
         self._analog_reference = DEFAULT_ANALOG_REFERENCE_V
         self._supports_analog = supports_analog
-        self._disabled = disabled
+        # True, or why the pin can't be controlled
+        self._disabled: bool | str = disabled
         self._mode = GPIOPinMode.INPUT
 
     @property
@@ -1158,7 +1336,9 @@ class Pin:
         :raises IOError: If the pin is disabled.
         """
         if self._disabled:
-            raise IOError('This pin cannot be controlled.')
+            raise IOError(
+                self._disabled if isinstance(self._disabled, str)
+                else 'This pin cannot be controlled.')
 
     def _map_pin_number(self) -> str:
         """
