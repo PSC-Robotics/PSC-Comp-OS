@@ -1,0 +1,22 @@
+# Descriptions for public members that have no docstring. One per line: Class.member | text
+ServoPorts.__getitem__ | Returns the servo on a port. Raises IndexError naming the valid ports if the port does not exist.
+ServoPorts.__len__ | The number of servo ports, 16 on a PCA9685.
+BrainPins.__getitem__ | Returns the brain board pin with this BCM GPIO number.
+# Overrides: =Name | text replaces the docstring's description in the reference only.
+=BrainBatterySensor | The battery sensor on the brain board, which measures the voltage of the 12V input. Read it with ``robot.brain.battery_sensor.voltage``. The robot's status service reads the sensor every second, for the web interface and the low battery alarm, and shares each reading; this class reads those shared readings.
+=DCMotor | A DC motor connected through a two-input driver, such as a DRV8871 or MDD3A. Power is from -1 (full speed reverse) to 1 (full speed forwards), with ``BRAKE`` (0) to stop quickly and ``COAST`` to let the motor spin freely. Returned by both ``robot.brain.dc_motor()`` and ``robot.arduino.dc_motor()``.
+=BrainLED | The LED on the brain board that robot code controls, which can be any colour. Set it with ``robot.brain.led.colour = Colour.RED``, or to (red, green, blue), each from 0 to 255. The red, green and blue channels can also be set separately: ``robot.brain.led.r = True``, or a number from 0 to 255 for brightness. It turns off when the code ends.
+=USBServoBoard | The servo board: a PCA9685 servo driver connected over USB through a CP2112 adapter, with 16 servo ports.
+=I2CBus | An I2C bus. ``robot.brain.i2c_bus(sda, scl)`` returns one on two free GPIO pins (a ``SoftwareI2CBus``); the Arduino's bus (``ArduinoI2CBus``) and the servo board's bus (``CP2112Bus``) have the same methods.
+=Stepper | The controls every stepper motor has: ``BrainStepper`` and ``ArduinoStepper`` are both kinds of ``Stepper``. The motor counts the steps it has moved in ``position``. Speeds are in steps per second.
+# Parameters: Class.method(param) | text
+BrainPins.__getitem__(pin) | The BCM GPIO number.
+ServoPorts.__getitem__(port) | The port number, from 0 to 15.
+BusServoAdapter.read(servo_id) | The servo's ID, from 0 to 253.
+BusServoAdapter.read(address) | The memory address to start reading at, from 0 to 255.
+BusServoAdapter.read(length) | How many bytes to read.
+BusServoAdapter.write(servo_id) | The servo's ID, from 0 to 253.
+BusServoAdapter.write(address) | The memory address to start writing at, from 0 to 255.
+BusServoAdapter.write(data) | The bytes to write.
+BusServo.wait_until_stopped(timeout) | The longest time to wait, in seconds.
+=BusServoError | A bus servo didn't reply, or replied with an error. Import it with ``from sr.robot3.bus_servo import BusServoError``.
