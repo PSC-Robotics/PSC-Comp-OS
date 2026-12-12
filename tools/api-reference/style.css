@@ -29,3 +29,10 @@ table.p th{background:var(--zone);font-weight:600}
 @media(max-width:800px){.wrap{grid-template-columns:minmax(0,1fr)}nav{position:static;height:auto;max-height:45vh;border-right:0;border-bottom:1px solid var(--line)}header{position:static}main{padding:8px 14px 60px}}
 .get{background:var(--zone);border:1px solid var(--line);border-radius:4px;padding:8px 12px;margin:10px 0}
 .get b{font-size:13px}.get ul{margin:4px 0 0;padding-left:18px}.get li{margin:3px 0}.get .opts{font-size:12.5px;margin-left:6px}
+.tools{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+#full{display:none;font-size:14px;white-space:nowrap}
+.embedded #full{display:inline}
+.embedded header{padding:8px 12px;gap:6px 16px}.embedded header h1{font-size:17px}.embedded header p{display:none}
+.embedded nav{top:53px;height:calc(100vh - 53px)}
+.embedded .cls,.embedded .m{scroll-margin-top:58px}
+@media(max-width:900px){.embedded nav{display:none}.embedded .wrap{grid-template-columns:minmax(0,1fr)}.embedded main{padding:4px 14px 40px}.embedded header{position:sticky}}

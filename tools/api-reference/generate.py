@@ -479,6 +479,7 @@ page = f'''<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<base target="_self">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>sr.robot3 API reference | PSC Robotics</title>
 <meta name="description" content="Technical reference for every class, property and method in the PSC Robotics sr.robot3 library.">
@@ -486,7 +487,7 @@ page = f'''<!DOCTYPE html>
 </head>
 <body>
 <header><div><h1>sr.robot3 API reference</h1><p>psc-sr-robot3 {e(version)}, PSC Robotics OS {e(head.split('-')[0])}. Generated from the library source.</p></div>
-<input id="q" type="search" placeholder="Filter, e.g. stepper or position" aria-label="Filter the reference"></header>
+<div class="tools"><input id="q" type="search" placeholder="Filter, e.g. stepper or position" aria-label="Filter the reference"><a id="full" href="./" target="_blank" rel="noopener">Open full page</a></div></header>
 <div class="wrap">
 <nav aria-label="Contents"><ul><li><a href="#conventions">Conventions</a></li><li><a href="#objects">Getting each object</a></li><li><a href="#exports">Module exports</a></li>{''.join(nav)}<li><a href="#functions">Functions</a></li></ul></nav>
 <main>
@@ -506,6 +507,8 @@ page = f'''<!DOCTYPE html>
 </main></div>
 <script>
 {{
+// Inside another page's frame (such as the docs): compact layout, and anchors open in place
+if (window.self !== window.top) document.documentElement.classList.add('embedded');
 const q = document.getElementById('q');
 q.addEventListener('input', () => {{
   const t = q.value.trim().toLowerCase();

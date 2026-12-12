@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<base target="_self">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>sr.robot3 API reference | PSC Robotics</title>
 <meta name="description" content="Technical reference for every class, property and method in the PSC Robotics sr.robot3 library.">
@@ -36,11 +37,18 @@ table.p th{background:var(--zone);font-weight:600}
 @media(max-width:800px){.wrap{grid-template-columns:minmax(0,1fr)}nav{position:static;height:auto;max-height:45vh;border-right:0;border-bottom:1px solid var(--line)}header{position:static}main{padding:8px 14px 60px}}
 .get{background:var(--zone);border:1px solid var(--line);border-radius:4px;padding:8px 12px;margin:10px 0}
 .get b{font-size:13px}.get ul{margin:4px 0 0;padding-left:18px}.get li{margin:3px 0}.get .opts{font-size:12.5px;margin-left:6px}
+.tools{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+#full{display:none;font-size:14px;white-space:nowrap}
+.embedded #full{display:inline}
+.embedded header{padding:8px 12px;gap:6px 16px}.embedded header h1{font-size:17px}.embedded header p{display:none}
+.embedded nav{top:53px;height:calc(100vh - 53px)}
+.embedded .cls,.embedded .m{scroll-margin-top:58px}
+@media(max-width:900px){.embedded nav{display:none}.embedded .wrap{grid-template-columns:minmax(0,1fr)}.embedded main{padding:4px 14px 40px}.embedded header{position:sticky}}
 </style>
 </head>
 <body>
 <header><div><h1>sr.robot3 API reference</h1><p>psc-sr-robot3 2026.0.3.27, PSC Robotics OS 2026.0.35. Generated from the library source.</p></div>
-<input id="q" type="search" placeholder="Filter, e.g. stepper or position" aria-label="Filter the reference"></header>
+<div class="tools"><input id="q" type="search" placeholder="Filter, e.g. stepper or position" aria-label="Filter the reference"><a id="full" href="./" target="_blank" rel="noopener">Open full page</a></div></header>
 <div class="wrap">
 <nav aria-label="Contents"><ul><li><a href="#conventions">Conventions</a></li><li><a href="#objects">Getting each object</a></li><li><a href="#exports">Module exports</a></li><li><a href="#robot">Robot</a><ul><li><a href="#Robot">Robot</a></li></ul></li><li><a href="#brain-board">Brain board</a><ul><li><a href="#Brain">Brain</a></li><li><a href="#BrainPins">BrainPins</a></li><li><a href="#BrainPin">BrainPin</a></li><li><a href="#BrainLED">BrainLED</a></li><li><a href="#Buzzer">Buzzer</a></li><li><a href="#BrainStartButton">BrainStartButton</a></li><li><a href="#BrainBatterySensor">BrainBatterySensor</a></li></ul></li><li><a href="#motors">Motors</a><ul><li><a href="#DCMotor">DCMotor</a></li><li><a href="#Stepper">Stepper</a></li><li><a href="#BrainStepper">BrainStepper</a></li><li><a href="#ArduinoStepper">ArduinoStepper</a></li></ul></li><li><a href="#arduino">Arduino</a><ul><li><a href="#Arduino">Arduino</a></li><li><a href="#Pin">Pin</a></li><li><a href="#ArduinoServo">ArduinoServo</a></li></ul></li><li><a href="#i2c-and-servo-drivers">I2C and servo drivers</a><ul><li><a href="#I2CBus">I2CBus</a></li><li><a href="#SoftwareI2CBus">SoftwareI2CBus</a></li><li><a href="#ArduinoI2CBus">ArduinoI2CBus</a></li><li><a href="#I2CDevice">I2CDevice</a></li><li><a href="#ServoDriver">ServoDriver</a></li><li><a href="#ServoPorts">ServoPorts</a></li><li><a href="#USBServoBoard">USBServoBoard</a></li></ul></li><li><a href="#cameras-and-markers">Cameras and markers</a><ul><li><a href="#AprilCamera">AprilCamera</a></li><li><a href="#Marker">Marker</a></li><li><a href="#Position">Position</a></li><li><a href="#Orientation">Orientation</a></li><li><a href="#PixelCoordinates">PixelCoordinates</a></li></ul></li><li><a href="#gamepads">Gamepads</a><ul><li><a href="#Gamepad">Gamepad</a></li></ul></li><li><a href="#bus-servos">Bus servos</a><ul><li><a href="#BusServoAdapter">BusServoAdapter</a></li><li><a href="#BusServo">BusServo</a></li></ul></li><li><a href="#serial-devices">Serial devices</a><ul><li><a href="#RawSerial">RawSerial</a></li><li><a href="#RawSerialDevice">RawSerialDevice</a></li></ul></li><li><a href="#constants-and-enums">Constants and enums</a><ul><li><a href="#Colour">Colour</a></li><li><a href="#Note">Note</a></li><li><a href="#GPIOPinMode">GPIOPinMode</a></li><li><a href="#AnalogPins">AnalogPins</a></li><li><a href="#MotorPower">MotorPower</a></li><li><a href="#RobotMode">RobotMode</a></li></ul></li><li><a href="#exceptions">Exceptions</a><ul><li><a href="#BusServoError">BusServoError</a></li><li><a href="#MetadataKeyError">MetadataKeyError</a></li><li><a href="#MetadataNotReadyError">MetadataNotReadyError</a></li><li><a href="#BoardDisconnectionError">BoardDisconnectionError</a></li><li><a href="#I2CError">I2CError</a></li><li><a href="#BatteryMonitorError">BatteryMonitorError</a></li></ul></li><li><a href="#functions">Functions</a></li></ul></nav>
 <main>
@@ -306,6 +314,8 @@ table.p th{background:var(--zone);font-weight:600}
 </main></div>
 <script>
 {
+// Inside another page's frame (such as the docs): compact layout, and anchors open in place
+if (window.self !== window.top) document.documentElement.classList.add('embedded');
 const q = document.getElementById('q');
 q.addEventListener('input', () => {
   const t = q.value.trim().toLowerCase();
