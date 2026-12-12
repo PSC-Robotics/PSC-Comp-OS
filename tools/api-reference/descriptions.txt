@@ -7,7 +7,7 @@ BrainPins.__getitem__ | Returns the brain board pin with this BCM GPIO number.
 =DCMotor | A DC motor connected through a two-input driver, such as a DRV8871 or MDD3A. Power is from -1 (full speed reverse) to 1 (full speed forwards), with ``BRAKE`` (0) to stop quickly and ``COAST`` to let the motor spin freely. Returned by both ``robot.brain.dc_motor()`` and ``robot.arduino.dc_motor()``.
 =BrainLED | The LED on the brain board that robot code controls, which can be any colour. Set it with ``robot.brain.led.colour = Colour.RED``, or to (red, green, blue), each from 0 to 255. The red, green and blue channels can also be set separately: ``robot.brain.led.r = True``, or a number from 0 to 255 for brightness. It turns off when the code ends.
 =USBServoBoard | The servo board: a PCA9685 servo driver connected over USB through a CP2112 adapter, with 16 servo ports.
-=I2CBus | An I2C bus. ``robot.brain.i2c_bus(sda, scl)`` returns one on two free GPIO pins (a ``SoftwareI2CBus``); the Arduino's bus (``ArduinoI2CBus``) and the servo board's bus (``CP2112Bus``) have the same methods.
+=I2CBus | An I2C bus. ``robot.brain.i2c_bus(sda, scl)`` returns one on two free GPIO pins (a ``SoftwareI2CBus``), and ``robot.arduino.i2c_bus()`` returns the Arduino's bus (an ``ArduinoI2CBus``), which has the same methods.
 =Stepper | The controls every stepper motor has: ``BrainStepper`` and ``ArduinoStepper`` are both kinds of ``Stepper``. The motor counts the steps it has moved in ``position``. Speeds are in steps per second.
 # Parameters: Class.method(param) | text
 BrainPins.__getitem__(pin) | The BCM GPIO number.
@@ -20,3 +20,11 @@ BusServoAdapter.write(address) | The memory address to start writing at, from 0 
 BusServoAdapter.write(data) | The bytes to write.
 BusServo.wait_until_stopped(timeout) | The longest time to wait, in seconds.
 =BusServoError | A bus servo didn't reply, or replied with an error. Import it with ``from sr.robot3.bus_servo import BusServoError``.
+=Arduino | An Arduino or ESP32 running the PSC firmware, connected over USB. Pins are numbered like an Uno (2 to 13, A0 to A5) on every Arduino; on an ESP32 they are the GPIO numbers printed on the board.
+=RawSerial | A USB serial device running its own firmware, opened with the ``raw_ports`` argument of ``Robot()``. Reads and writes raw bytes.
+=AprilCamera | A webcam that finds AprilTag markers in its images and measures their position and orientation.
+=Marker | A marker found by ``see()``: its ID, size, position and orientation relative to the camera, and where it appears in the image.
+=RobotMode | Whether the code is running in a match (``COMP``) or not (``DEV``).
+=Note | Musical notes for ``Buzzer.buzz``, from C6 to C8. Each value is the note's frequency in Hz.
+=MotorPower | Special values for ``DCMotor.power``: ``BRAKE`` and ``COAST``.
+=Colour | Colours for ``BrainLED.colour``, as (red, green, blue) on or off.

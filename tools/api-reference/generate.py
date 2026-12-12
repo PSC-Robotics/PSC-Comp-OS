@@ -19,7 +19,8 @@ NOTES = Path(__file__).with_name('descriptions.txt')
 # Student Robotics boards that PSC kits don't use, and the KCH hat.
 EXCLUDE = {'KCH', 'PowerBoard', 'MotorBoard', 'ServoBoard', 'Motor', 'Servo', 'Outputs', 'Output',
            'BatterySensor', 'Piezo', 'StartButton', 'UserLED', 'PowerOutputPosition', 'LED',
-           'BoardIdentity', 'BoardInfo', 'Board', 'BoardManager'}
+           'BoardIdentity', 'BoardInfo', 'Board', 'BoardManager',
+           'CP2112Bus'}  # the servo board's own bus, not handed to robot code
 # Used by the library itself to set boards up, not by robot code
 INTERNAL = {'get_board_type', 'identify', 'from_webots_camera', 'from_id', 'from_april_vision_marker'}
 # Robot() arguments for Student Robotics' boards
@@ -196,6 +197,7 @@ while queue:
                     queue.append(r)
     for f in classes[n]['fields']:
         for r in refs(f['type']):
+            if r != n: used_by.setdefault(r, []).append((n, f['name']))
             queue.append(r)
     for b in classes[n]['bases']:
         b = b.split('[')[0].split('.')[-1]
@@ -209,6 +211,9 @@ while grew:
         if n in reach or n in EXCLUDE: continue
         if any(b.split('[')[0].split('.')[-1] in reach for b in c['bases']):
             reach.append(n); grew = True
+# Where a method is declared to return a base class, the class code actually gets
+for cls, owner, member in [('ArduinoStepper', 'Arduino', 'stepper'), ('SoftwareI2CBus', 'Brain', 'i2c_bus')]:
+    used_by.setdefault(cls, []).append((owner, member))
 ordered = [n for _, ns in GROUPS for n in ns if n in reach]
 enums = [n for n in reach if n not in ordered and n == 'Colour' or n not in ordered and any(b.endswith('Enum') or b in ('IntEnum', 'str, Enum', 'Enum') or 'Enum' in b for b in classes[n]['bases'])]
 errors = [n for n in reach if n not in ordered and n not in enums and any('Error' in b or 'Exception' in b for b in classes[n]['bases'])]
