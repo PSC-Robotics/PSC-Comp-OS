@@ -179,6 +179,14 @@ def public(name):
         out.append(m)
     return out
 
+def doc_anchor(owner, mem):
+    """Where a member is documented: on the base class when a subclass shares it."""
+    for b in classes.get(owner, {}).get('bases', []):
+        b = b.split('[')[0].split('.')[-1]
+        if b in reach and any(m['name'] == mem for m in public(b)):
+            return doc_anchor(b, mem)
+    return f'{owner}.{mem}'
+
 reach, used_by = [], {}
 queue = ['Robot'] + [n for n in ('Colour', 'Note', 'GPIOPinMode', 'AnalogPins', 'MotorPower', 'RobotMode', 'RawSerialDevice') if n in classes]
 queue += [n for n in classes if n in ('BusServoError', 'BatteryMonitorError', 'BoardDisconnectionError', 'I2CError', 'MetadataKeyError', 'MetadataNotReadyError')]
@@ -313,6 +321,89 @@ def member_html(cls, m):
     inh = f'<p class="src">Inherited from <a href="#{m["inherited"]}">{m["inherited"]}</a>.</p>' if m.get('inherited') else ''
     return f'<div class="m" id="{e(anchor)}" data-s="{e((cls or "") + "." + m["name"])}">{head}{body}{inh}</div>'
 
+# How robot code refers to an object of each class, to write "Create with" examples
+VAR = {'Robot': 'robot', 'Brain': 'robot.brain', 'Arduino': 'robot.arduino', 'USBServoBoard': 'robot.servo_board',
+       'AprilCamera': 'robot.camera', 'BusServoAdapter': 'robot.bus_servo_adapter', 'BrainPins': 'robot.brain.pins',
+       'ServoDriver': 'driver', 'I2CBus': 'bus', 'ArduinoI2CBus': 'bus', 'ServoPorts': 'driver.servos', 'Marker': 'marker',
+       'Gamepad': 'robot.gamepad'}
+EXTRA_WAYS = {'BusServo': [('robot.bus_servo_adapter.servos[1]', 'BusServoAdapter.servos', 'by ID')],
+              'Gamepad': [('robot.gamepads[1]', 'Robot.gamepads', 'second player, in the order they connected')],
+              'RawSerialDevice': [('Robot(raw_ports=[("1234567890", 115200)])', 'Robot.__init__', 'serial number and baud rate, as a tuple')],
+              'ServoPorts': [('robot.servo_board.servos', 'USBServoBoard.servos', '')]}
+NOTE = {('Robot', 'arduinos'): 'by serial number', ('Robot', 'servo_boards'): 'by serial number',
+        ('Robot', 'cameras'): 'by serial number or USB port', ('Robot', 'bus_servo_adapters'): 'by serial number, or "gpio"',
+        ('Robot', 'raw_serial_devices'): 'by serial number', ('Robot', 'gamepads'): 'first player'}
+
+CODE = {('Arduino', 'pins'): 'robot.arduino.pins[2]', ('AprilCamera', 'see'): 'markers = robot.camera.see()'}
+NOTE[('AprilCamera', 'see')] = 'a list of the markers in view: for marker in markers'
+for _k in ('arduino', 'servo_board', 'camera', 'bus_servo_adapter'):
+    NOTE[('Robot', _k)] = 'when exactly one is connected'
+NOTE[('Robot', 'gamepad')] = 'first player'
+NOTE[('Arduino', 'pins')] = 'by pin number, or A0 to A5'
+EXTRA_WAYS['Stepper'] = [('robot.brain.stepper(step_pin, direction_pin, ...)', 'Brain.stepper', '')]
+# Constants and exceptions are used, not created
+USE = {
+    'Colour': ('Use', ['robot.brain.led.colour = Colour.RED']),
+    'Note': ('Use', ['robot.brain.buzzer.buzz(Note.C6, 0.5)']),
+    'GPIOPinMode': ('Use', ['robot.arduino.pins[4].mode = OUTPUT', 'robot.brain.pins[17].mode = INPUT_PULLUP']),
+    'AnalogPins': ('Use', ['robot.arduino.pins[A0].analog_read()']),
+    'MotorPower': ('Use', ['motor.power = BRAKE', 'motor.power = COAST']),
+    'RobotMode': ('Use', ['if robot.mode == COMP:']),
+}
+for _n in ('BusServoError', 'MetadataKeyError', 'MetadataNotReadyError', 'BoardDisconnectionError', 'I2CError', 'BatteryMonitorError'):
+    USE[_n] = ('Catch with', [f'except {_n}:'])
+
+ASSIGN = {'DCMotor': 'left_motor', 'Stepper': 'stepper', 'BrainStepper': 'stepper', 'ArduinoStepper': 'stepper',
+          'ArduinoServo': 'servo', 'I2CBus': 'bus', 'SoftwareI2CBus': 'bus', 'ArduinoI2CBus': 'bus', 'I2CDevice': 'device',
+          'ServoDriver': 'driver', 'BusServo': 'servo', 'Marker': 'markers'}
+EXTRA_WAYS['Stepper'] = [('stepper = robot.brain.stepper(step_pin, direction_pin, ...)', 'Brain.stepper', '')]
+
+def ways(n):
+    """(code, anchor, note) for each way robot code gets an object of class n."""
+    out = []
+    if n == 'Robot':
+        return [('Robot()', 'Robot.__init__', 'once, at the start of the code')]
+    for owner, mem in dict.fromkeys(used_by.get(n, [])):
+        if owner == 'ServoPorts' and n == 'DriverServo': pass
+        var = VAR.get(owner, owner[0].lower() + owner[1:])
+        m = all_members(owner).get(mem)
+        note = NOTE.get((owner, mem), '')
+        if (owner, mem) in CODE:
+            code = CODE[(owner, mem)]
+        elif m is None:  # a field of a named tuple
+            code = f'{var}.{mem}'
+        elif mem == '__getitem__':
+            code = f'{var}[{m["args"][0]["name"] if m["args"] else "n"}]'
+            if owner == 'BrainPins': code = f'{var}[17]'
+        elif m['kind'] == 'property':
+            code = f'{var}.{mem}'
+            rt = m['returns']
+            if rt.startswith('Mapping'): code += '["1234567890"]' if 'camera' not in mem and 'bus_servo' not in mem else ('["usb-1-1.2"]' if 'camera' in mem else '["gpio"]')
+            elif rt.startswith('tuple'): code += '[0]'
+        else:
+            req = [a['name'] for a in m['args'] if a['default'] is None and not a.get('star') and not a['name'].startswith('*')]
+            opt = any(a['default'] is not None for a in m['args'])
+            code = f'{var}.{mem}(' + ', '.join(req) + (', ...' if opt and req else '') + ')'
+            if n in ASSIGN: code = f'{ASSIGN[n]} = {code}'
+        out.append((code, doc_anchor(owner, mem), note))
+    out += EXTRA_WAYS.get(n, [])
+    seen, uniq = set(), []
+    for w in out:
+        if w[0] not in seen: seen.add(w[0]); uniq.append(w)
+    return uniq
+
+def ways_html(n):
+    if n in USE:
+        label, codes = USE[n]
+        return f'<div class="get"><b>{label}</b><ul>' + ''.join(f'<li><code>{e(x)}</code></li>' for x in codes) + '</ul></div>'
+    w = ways(n)
+    if not w: return ''
+    label = 'Create with' if any('(' in c and not c.startswith('Robot(raw') for c, _, _ in w) and n != 'Marker' else 'Get with'
+    rows = ''.join(f'<li><code>{e(code)}</code>' + (f' <span class="src">{e(note)}</span>' if note else '')
+                   + (f' <a class="opts" href="#{anchor}">arguments</a>' if '(' in code and anchor.split('.')[-1] not in ('__init__',) or anchor == 'Robot.__init__' else '')
+                   + '</li>' for code, anchor, note in w)
+    return f'<div class="get"><b>{label}</b><ul>{rows}</ul></div>'
+
 def class_html(n):
     c = classes[n]; d = parse_doc(c['doc'])
     if n in overrides: d['desc'] = [overrides[n]]
@@ -323,13 +414,12 @@ def class_html(n):
     meta = []
     if bases: meta.append('Bases: ' + ', '.join(f'<code>{code_type(b)}</code>' for b in bases))
     if n in used_by:
-        seen = []
-        for owner, mem in used_by[n]:
-            if (owner, mem) not in seen: seen.append((owner, mem))
-        meta.append('Returned by: ' + ', '.join(f'<a href="#{owner}.{mem}"><code>{owner}.{mem}</code></a>' for owner, mem in seen))
+        seen = list(dict.fromkeys(doc_anchor(owner, mem) for owner, mem in used_by[n]))
+        meta.append('Returned by: ' + ', '.join(f'<a href="#{x}"><code>{x}</code></a>' for x in seen))
     meta.append(f'Source: <code>psc-sr-robot3/{c["file"].split("psc-sr-robot3/")[-1]}</code>, line {c["line"]}')
     out.append(f'<p class="meta">{"<br>".join(meta)}</p>')
     out += [f'<p>{prose(p)}</p>' for p in d['desc']]
+    out.append(ways_html(n))
     mem = all_members(n)
     if '__init__' in mem and n not in ('Robot',) and not any(x in n for x in ('Error',)):
         pass
@@ -368,6 +458,15 @@ for name, (cls, member) in exports.items():
     val = next((f['value'] for f in classes[cls]['fields'] if f['name'] == member), '')
     exp_rows.append(f'<tr><td><code>{name}</code></td><td><code><a href="#{cls}">{cls}</a>.{member}</code></td><td><code>{e(val)}</code></td></tr>')
 
+obj_rows = []
+for g, ns in groups:
+    for n in ns:
+        if n in USE or n in ('Stepper', 'I2CBus'): continue  # covered by their subclasses
+        for code, anchor, note in ways(n):
+            args_link = f' <a class="opts" href="#{anchor}">arguments</a>' if '(' in code else ''
+            obj_rows.append(f'<tr><td><a href="#{n}"><code>{n}</code></a></td><td><code>{e(code)}</code>{args_link}</td><td>{e(note)}</td></tr>')
+objects_table = ('<table class="p"><thead><tr><th>Class</th><th>Code</th><th>Notes</th></tr></thead><tbody>'
+                 + ''.join(obj_rows) + '</tbody></table>')
 sections, nav = [], []
 for g, ns in groups:
     gid = re.sub(r'\W+', '-', g.lower()).strip('-')
@@ -389,12 +488,15 @@ page = f'''<!DOCTYPE html>
 <header><div><h1>sr.robot3 API reference</h1><p>psc-sr-robot3 {e(version)}, PSC Robotics OS {e(head.split('-')[0])}. Generated from the library source.</p></div>
 <input id="q" type="search" placeholder="Filter, e.g. stepper or position" aria-label="Filter the reference"></header>
 <div class="wrap">
-<nav aria-label="Contents"><ul><li><a href="#conventions">Conventions</a></li><li><a href="#exports">Module exports</a></li>{''.join(nav)}<li><a href="#functions">Functions</a></li></ul></nav>
+<nav aria-label="Contents"><ul><li><a href="#conventions">Conventions</a></li><li><a href="#objects">Getting each object</a></li><li><a href="#exports">Module exports</a></li>{''.join(nav)}<li><a href="#functions">Functions</a></li></ul></nav>
 <main>
 <h2 id="conventions">Conventions</h2>
 <p>All names are imported from <code>sr.robot3</code>. <code>robot</code> is the object returned by <code>Robot()</code>. Pin numbers on the brain board are BCM GPIO numbers. Distances are in millimetres, angles in radians, times in seconds and pulse widths in microseconds unless a description says otherwise.</p>
 <p>A property marked <i>read and write</i> can be assigned; <i>read only</i> raises <code>AttributeError</code> when assigned. Parameters marked <i>keyword only</i> must be passed by name. Where a class is reached through a mapping, such as <code>robot.arduinos</code>, the key is the board's serial number.</p>
 <p>For worked examples see the <a href="https://docs.psc-robotics.uk/doc/programming-Q3g70AUFay">Programming</a> pages of the PSC Robotics docs.</p>
+<h2 id="objects">Getting each object</h2>
+<p>Robot code never calls these classes' constructors. Each object is created or fetched through <code>robot</code>, as below, and can be stored in a variable with any name, such as <code>left_motor</code> and <code>right_motor</code>. Calling a method that creates an object again with the same pins returns the same object. Follow <i>arguments</i> for every argument the method takes.</p>
+{objects_table}
 <h2 id="exports">Module exports</h2>
 <p>Classes: <code>Robot</code>, <code>Colour</code>, <code>Note</code>, <code>RawSerialDevice</code>; functions: <code>list_ports</code>; exceptions: see <a href="#exceptions">Exceptions</a>. Constants:</p>
 <table class="p"><thead><tr><th>Name</th><th>Same as</th><th>Value</th></tr></thead><tbody>{''.join(exp_rows)}</tbody></table>
