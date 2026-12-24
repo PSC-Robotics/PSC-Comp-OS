@@ -1,5 +1,6 @@
 """Test USB servo boards (a PCA9685 through a CP2112 adapter) against a fake adapter."""
 import errno
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -197,6 +198,7 @@ def test_find_servo_drivers_ignores_chips_that_arent_pca9685s():
     assert find_servo_drivers(CP2112Bus(adapter, "X")) == [0x40]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows names can't contain a colon")
 def test_find_adapters_reads_sysfs(tmp_path, monkeypatch):
     def device(name, vendor, product, bus, number, serial=None):
         folder = tmp_path / name
