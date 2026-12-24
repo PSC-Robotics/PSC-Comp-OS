@@ -4,7 +4,6 @@ on an Arduino's I2C pins through its firmware.
 """
 from __future__ import annotations
 
-import atexit
 import ctypes
 import errno
 import logging
@@ -18,6 +17,7 @@ from typing import Any, Callable, Optional, Union
 from .exceptions import I2CError
 from .logging import log_to_debug
 from .servo_board import DUTY_MAX, DUTY_MIN, START_DUTY_MAX, START_DUTY_MIN
+from .stopping import at_exit, check_not_stopping
 from .utils import IN_SIMULATOR, float_bounds_check, map_to_int
 
 LOGGER = logging.getLogger(__name__)
@@ -93,7 +93,7 @@ class _Transfer(ctypes.Structure):
 
 def _load_ioctl() -> Callable[..., Any]:
     if sys.platform == "win32":
-        raise OSError(errno.ENOSYS, "Hardware I2C needs Linux")
+        raise OSError(errno.ENOSYS, "this only works on the robot, which runs Linux")
     import fcntl
     return fcntl.ioctl
 
@@ -194,6 +194,7 @@ class I2CBus:
         Run writes (given as bytes) and reads (given as a length) without releasing
         the bus between them.
         """
+        check_not_stopping()
         fd = self._open()
         buffers = []
         array = (_Message * len(messages))()
@@ -441,6 +442,7 @@ class SoftwareI2CBus(I2CBus):
         no_reply = OSError(EREMOTEIO, "Remote I/O error")
         results = []
         with self._lock:
+            check_not_stopping()
             self._make_ready()
             try:
                 for part in messages:
@@ -816,7 +818,7 @@ class ServoDriver:
         device.write(PCA9685_MODE1, PCA9685_AUTO_INCREMENT)
         self._sleep(0.001)  # The oscillator takes up to 500µs to start.
         self._started = True
-        atexit.register(self._stop)
+        at_exit(self._stop)
         if self._announce:
             LOGGER.info(f"Servo driver found at I2C address {device.address:#04x}")
 

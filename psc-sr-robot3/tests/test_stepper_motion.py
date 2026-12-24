@@ -234,7 +234,6 @@ def test_arduino_stepper_takes_speeds_but_only_waits(monkeypatch) -> None:
 @pytest.fixture
 def arduino8(monkeypatch):
     monkeypatch.setattr("sr.robot3.arduino.time.sleep", lambda secs: None)
-    monkeypatch.setattr("sr.robot3.arduino.atexit.register", lambda func: None)
     arduino, serial = make_arduino(monkeypatch, 8)
     # The keepalive thread is tested on its own, so it doesn't add requests here.
     monkeypatch.setattr(Arduino, "_keep_steppers_alive", lambda self: None)

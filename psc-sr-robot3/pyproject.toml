@@ -54,7 +54,9 @@ dynamic = ["version"]
 requires-python = ">=3.9"
 dependencies = [
     "pyserial >=3,<4",
-    "april_vision==3.0.0",
+    # april_vision needs winrt 2.3 on Windows, which has no wheels for Python 3.14 or newer, so pip
+    # would try to compile it and fail. sr.robot3 imports without it there, but can't find cameras.
+    "april_vision==3.0.0; platform_system!='Windows' or python_version<'3.14'",
     "paho-mqtt >=2,<3",
     "pydantic >=1.9.1,<2",
     "typing-extensions; python_version<'3.10'",

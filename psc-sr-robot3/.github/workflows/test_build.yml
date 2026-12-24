@@ -9,16 +9,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
+        os: [ubuntu-24.04]  # ubuntu-latest (26.04) has no Python 3.9
         py_version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
         include:
           - os: windows-latest
             py_version: "3.9"
           - os: windows-latest
-            py_version: "3.13"
-          - os: macos-latest
-            py_version: "3.9"
-          - os: macos-latest
             py_version: "3.13"
     runs-on: ${{ matrix.os }}
     steps:
@@ -46,11 +42,75 @@ jobs:
       run: |
         make test
 
+
+  # macOS is tested too, but publishing doesn't wait for it: GitHub often has no Macs
+  # free, and the robot runs Linux.
+  test-macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+        py_version: ["3.9", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ matrix.py_version }}
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        python -m pip install .[dev,vision]
+    - name: Lint
+      run: |
+        make lint
+    - name: Isort
+      run: |
+        make isort-check
+    - name: Typecheck
+      run: |
+        make type
+    - name: Run tests
+      run: |
+        make test
+
+  # april_vision can't be installed with Python 3.14 or newer on Windows, so pyproject.toml leaves it
+  # out there: check that everything else installs from wheels, and imports.
+  windows-new-python:
+    strategy:
+      fail-fast: false
+      matrix:
+        py_version: ["3.14", "3.15"]
+    runs-on: windows-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ matrix.py_version }}
+    - name: Install as a user would, without a compiler
+      run: |
+        python -m pip wheel . --no-deps -w dist
+        python -m pip install --only-binary=:all: (Get-ChildItem dist/*.whl).FullName
+    - name: Import it, away from the source
+      working-directory: ${{ runner.temp }}
+      run: |
+        python -c "import sr.robot3; from sr.robot3 import *; print(sr.robot3.__file__)"
+
   build:
     permissions:
       id-token: write  # IMPORTANT: this permission is mandatory for trusted publishing
     runs-on: ubuntu-latest
-    needs: test
+    needs: [test, windows-new-python]
+    # PyPI's trusted publisher for psc-sr-robot3 names this environment
+    environment:
+      name: pypi
+      url: https://pypi.org/p/psc-sr-robot3
     steps:
     - uses: actions/checkout@v4
       with:
@@ -73,6 +133,11 @@ jobs:
         name: package
         path: |
           dist
+    - name: Check the package
+      run: |
+        python -m pip install twine
+        python -m twine check --strict dist/*
     - name: Publish to PyPi
-      if: ${{ github.ref_type	== 'tag' }}
+      # Version tags only, such as 2026.0.3.18
+      if: ${{ github.ref_type == 'tag' && startsWith(github.ref_name, '20') }}
       uses: pypa/gh-action-pypi-publish@release/v1

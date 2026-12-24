@@ -20,6 +20,7 @@ from typing import Callable, Iterable, Optional
 import serial
 from serial.tools.list_ports import comports
 
+from .stopping import check_not_stopping
 from .utils import BoardIdentity, get_USB_identity
 
 LOGGER = logging.getLogger(__name__)
@@ -163,6 +164,7 @@ class BusServoAdapter:
         """Send an instruction and return the servo's reply parameters."""
         request = _packet(servo_id, instruction, params)
         with self._lock:
+            check_not_stopping()
             self._serial.reset_input_buffer()
             self._serial.write(request)
             self._serial.flush()

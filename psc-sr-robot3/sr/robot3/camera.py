@@ -19,26 +19,44 @@ if sys.version_info >= (3, 11):
 else:
     import tomli as tomllib
 
-from april_vision import CalibratedCamera, Frame, FrameSource
-from april_vision import Marker as AprilMarker
-from april_vision import (
-    Processor, USBCamera, __version__, calibrations,
-    find_cameras, generate_marker_size_mapping,
-)
-from april_vision.helpers import Base64Sender
 from numpy.typing import NDArray
 
 from .marker import Marker
 from .utils import (
-    IN_SIMULATOR, Board, BoardIdentity, BoardInfo, get_simulator_boards,
+    IN_SIMULATOR, Board, BoardIdentity, BoardInfo,
+    get_simulator_boards, on_psc_robot,
 )
+
+try:
+    from april_vision import CalibratedCamera, Frame, FrameSource
+    from april_vision import Marker as AprilMarker
+    from april_vision import (
+        Processor, USBCamera, __version__, calibrations,
+        find_cameras, generate_marker_size_mapping,
+    )
+    from april_vision.helpers import Base64Sender
+except ImportError:
+    # On Windows with Python 3.14 or newer, pip can't install april_vision without a
+    # compiler, so pyproject.toml leaves it out. Only finding cameras needs it.
+    if sys.platform != "win32":
+        raise
+    APRIL_VISION_INSTALLED = False
+    calibrations = []
+else:
+    APRIL_VISION_INSTALLED = True
 
 PathLike = Union[Path, str]
 LOGGER = logging.getLogger(__name__)
 
+# Where a PSC robot saves the calibrations made in its web interface. Astoria gives it in
+# OPENCV_CALIBRATIONS; code run by hand, such as over SSH, doesn't have that.
+SAVED_CALIBRATIONS = '/var/lib/psc-robotics/calibrations'
+
 robot_calibrations = calibrations.copy()
 # Include calibrations from the package after calibrations from the user's directory
 robot_calibrations.insert(1, str(Path(__file__).parent.resolve() / 'calibrations'))
+if on_psc_robot() and SAVED_CALIBRATIONS not in robot_calibrations:
+    robot_calibrations.insert(1, SAVED_CALIBRATIONS)
 
 
 def _manifest_calibration_locations(root: Path) -> list[str]:
@@ -137,6 +155,11 @@ def discover_camera_candidates() -> list[CalibratedCamera]:
     to use only calibrated cameras through :meth:`AprilCamera._discover`.
     """
     if IN_SIMULATOR:
+        return []
+    if not APRIL_VISION_INSTALLED:
+        LOGGER.warning(
+            "Cameras can't be used on this computer, as april_vision isn't installed. "
+            "On Windows it needs Python 3.13 or older.")
         return []
 
     return find_cameras(_camera_calibration_locations(), include_uncalibrated=True)

@@ -12,7 +12,6 @@ from __future__ import annotations
 import atexit
 import ctypes
 import errno
-import fcntl
 import glob
 import logging
 import os
@@ -24,10 +23,11 @@ from typing import Callable, Optional, Union
 
 from .exceptions import I2CError
 from .i2c import (
-    EREMOTEIO, PCA9685_MODE1, PCA9685_PRESCALE,
-    SERVO_DRIVER_USER, I2CBus, ServoDriver, ServoPorts,
+    EREMOTEIO, PCA9685_MODE1, PCA9685_PRESCALE, SERVO_DRIVER_USER,
+    I2CBus, ServoDriver, ServoPorts, _load_ioctl,
 )
 from .logging import log_to_debug
+from .stopping import check_not_stopping
 from .utils import IN_SIMULATOR, Board, BoardIdentity
 
 LOGGER = logging.getLogger(__name__)
@@ -127,7 +127,7 @@ class UsbDevfsTransport:
         fd = os.open(self._path, os.O_RDWR)
         try:
             # Detaches usbhid (or hid-cp2112) and claims interface 0 in one step.
-            fcntl.ioctl(fd, USBDEVFS_DISCONNECT_CLAIM, _DisconnectClaim(0, 0, b""))
+            _load_ioctl()(fd, USBDEVFS_DISCONNECT_CLAIM, _DisconnectClaim(0, 0, b""))
         except OSError:
             os.close(fd)
             raise
@@ -138,7 +138,7 @@ class UsbDevfsTransport:
         if self._fd is None:
             return
         try:
-            fcntl.ioctl(self._fd, USBDEVFS_RELEASEINTERFACE, struct.pack("I", 0))
+            _load_ioctl()(self._fd, USBDEVFS_RELEASEINTERFACE, struct.pack("I", 0))
         except OSError:
             pass
         os.close(self._fd)
@@ -149,7 +149,7 @@ class UsbDevfsTransport:
         buffer = ctypes.create_string_buffer(data, REPORT_SIZE)
         request = _BulkTransfer(
             endpoint, REPORT_SIZE, timeout_ms, ctypes.addressof(buffer))
-        length = int(fcntl.ioctl(self._fd, USBDEVFS_BULK, request))
+        length = int(_load_ioctl()(self._fd, USBDEVFS_BULK, request))
         if endpoint == ENDPOINT_IN:
             self._last = buffer.raw[:length]
         return length
@@ -161,7 +161,7 @@ class UsbDevfsTransport:
         request = _ControlTransfer(
             0x21, 0x09, (3 << 8) | report[0], 0, len(report), USB_TIMEOUT_MS,
             ctypes.addressof(buffer))
-        fcntl.ioctl(self._fd, USBDEVFS_CONTROL, request)
+        _load_ioctl()(self._fd, USBDEVFS_CONTROL, request)
 
     def write(self, report: bytes) -> None:
         """Send an output report, padded to 64 bytes."""
@@ -307,6 +307,7 @@ class CP2112Bus(I2CBus):
 
     def _raw_transfer(self, address: int, *messages: Union[bytes, int]) -> list[bytes]:
         with self._lock:
+            check_not_stopping()
             self._open()
             results = []
             index = 0

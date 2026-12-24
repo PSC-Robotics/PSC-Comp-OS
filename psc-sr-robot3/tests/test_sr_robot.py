@@ -264,15 +264,25 @@ def test_cannot_subclass() -> None:
             pass
 
 
-@pytest.mark.parametrize(("env", "expected"), [("0", False), ("1", True), (None, True)])
-def test_kch_hat_opt_out(env, expected, monkeypatch) -> None:
-    """SR_KCH_HAT=0 stops the API driving the KCH hat's GPIO pins."""
+@pytest.mark.parametrize(("env", "psc_robot", "expected"), [
+    # A PSC robot never has the hat, including for code started by hand, such as over SSH
+    (None, True, False), ("0", True, False), ("1", True, True),
+    (None, False, True), ("0", False, False), ("1", False, True),
+])
+def test_kch_hat_is_left_alone_on_psc_robots(
+    env, psc_robot, expected, monkeypatch, tmp_path,
+) -> None:
+    """The API must not drive the KCH hat's GPIO pins, which a PSC robot uses itself."""
     import importlib
     import sys
     import types
 
     import sr.robot3.kch as kch
 
+    status_config = tmp_path / 'psc-status.toml'
+    if psc_robot:
+        status_config.touch()
+    monkeypatch.setattr('sr.robot3.utils.STATUS_CONFIG', status_config)
     fake_gpio = types.ModuleType('RPi.GPIO')
     fake_rpi = types.ModuleType('RPi')
     fake_rpi.GPIO = fake_gpio  # type: ignore[attr-defined]

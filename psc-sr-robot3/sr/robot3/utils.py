@@ -6,16 +6,26 @@ import os
 import signal
 import socket
 from abc import ABC, abstractmethod
+from pathlib import Path
 from types import FrameType
 from typing import Any, Mapping, NamedTuple, Optional, Type, TypeVar
 
 from serial.tools.list_ports import comports
 from serial.tools.list_ports_common import ListPortInfo
 
+from .stopping import is_stopping, stop_if_still_running
+
 T = TypeVar('T')
 logger = logging.getLogger(__name__)
 
 IN_SIMULATOR = os.environ.get('WEBOTS_SIMULATOR', '') == '1'
+# The status service's config, which every PSC robot has.
+STATUS_CONFIG = Path('/etc/psc-status.toml')
+
+
+def on_psc_robot() -> bool:
+    """Whether this is running on a PSC robot, rather than another robot or a computer."""
+    return not IN_SIMULATOR and STATUS_CONFIG.exists()
 
 
 class BoardIdentity(NamedTuple):
@@ -231,6 +241,8 @@ def ensure_atexit_on_term() -> None:
     Ensure `atexit` triggers on `SIGTERM`.
     > The functions registered via [`atexit`] are not called when the program is
       killed by a signal not handled by Python
+
+    If the code carries on regardless, they're run for it a few seconds later.
     """
 
     if signal.getsignal(signal.SIGTERM) != signal.SIG_DFL:
@@ -243,7 +255,10 @@ def ensure_atexit_on_term() -> None:
         Handle the given signal by outputting some text and terminating the process.
         This will trigger `atexit`.
         """
+        if is_stopping():
+            return
         logger.info(signal.strsignal(handled_signum))
+        stop_if_still_running()
         exit(1)
 
     # Add the null-ish signal handler

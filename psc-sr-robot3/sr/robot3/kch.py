@@ -10,7 +10,9 @@ from typing import Optional
 
 from .exceptions import BoardDisconnectionError, IncorrectBoardError
 from .serial_wrapper import SerialWrapper
-from .utils import IN_SIMULATOR, Board, BoardIdentity, get_simulator_boards
+from .utils import (
+    IN_SIMULATOR, Board, BoardIdentity, get_simulator_boards, on_psc_robot,
+)
 
 try:
     import RPi.GPIO as GPIO  # isort: ignore
@@ -18,9 +20,9 @@ try:
 except ImportError:
     HAS_HAT = False
 
-# Robots without a Student Robotics KCH hat set SR_KCH_HAT=0 so the API
-# leaves the hat's GPIO pins alone; they may be wired to other hardware.
-NO_KCH_HAT = os.environ.get('SR_KCH_HAT', '1') == '0'
+# A PSC robot has no Student Robotics KCH hat, and uses the hat's GPIO pins for other
+# things, so leave them alone however the code was started. SR_KCH_HAT=0 or 1 overrides it.
+NO_KCH_HAT = os.environ.get('SR_KCH_HAT', '0' if on_psc_robot() else '1') == '0'
 if NO_KCH_HAT:
     HAS_HAT = False
 

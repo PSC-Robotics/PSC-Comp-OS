@@ -19,6 +19,10 @@ pip install psc-sr-robot3
 
 This also installs OpenCV, for the camera.
 
+It works on Windows, macOS and Linux with Python 3.9 or newer. On Windows with Python 3.14 or newer,
+`april_vision` is left out, as pip can't install it there: code completion and type checking
+work, but not finding markers with the computer's own webcam.
+
 Versions are Student Robotics' base version followed by PSC's own release number:
 2026.0.3.18 is PSC release 18 of sr-robot3 2026.0.3.
 
@@ -115,12 +119,29 @@ which works like `robot.brain.i2c_bus()`; transfers are up to 32 bytes.
 `stepper_move()` (on the brain board and the Arduino) is deprecated: use
 `stepper(step_pin, direction_pin).move(steps)`, which also counts the position.
 
+`robot.arduino` works when exactly one Arduino is connected. With more than one, choose by
+name: `robot.arduinos["95034303136351A0C0E1"]`. The name is the Arduino's USB serial number.
+Clones with no serial number, or with one shared with another connected Arduino, are named
+after the USB port they are plugged into, such as `usb-1-1.2`, so keep those in the same
+ports. The names are printed to the log when the robot starts.
+
 ### Bus servos (experimental)
 
 Serial bus servos (Waveshare ST/SC, Feetech STS/SCS) on a bus servo adapter, such as the Waveshare Bus Servo Adapter (A):
 `robot.bus_servo_adapter.servos[1].position = 0.5`, from -1 to 1 like the other servos
 (or `None` to go limp), or in the servo's own units with `steps`, or in degrees with
 `angle`.
+
+### When the code stops
+
+When the code finishes, crashes or is stopped, DC motors and steppers stop, servos go limp
+and output pins become inputs again, on the brain board and on Arduinos. Bus servos hold
+their position.
+
+Code is told to stop by raising `SystemExit` in it. If it carries on, because a bare
+`except:` caught that or a thread is still running, everything is stopped for it 3 seconds
+later (2 seconds at the end of a match) and the program is ended. Use `except Exception:`
+and `daemon=True` threads so that code stops straight away.
 
 ### Student Robotics code
 

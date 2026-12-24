@@ -1,13 +1,16 @@
 """
 Classes for marker detections and various axis representations.
 """
+from __future__ import annotations
+
 from math import atan2, hypot
-from typing import NamedTuple, Tuple, cast
+from typing import TYPE_CHECKING, NamedTuple, Tuple, cast
 
 # import numpy as np
-from april_vision import Marker as AprilMarker
-from april_vision import Orientation as AprilOrientation
 from numpy.typing import NDArray
+
+if TYPE_CHECKING:
+    from april_vision import Marker as AprilMarker
 
 
 class PixelCoordinates(NamedTuple):
@@ -112,6 +115,8 @@ class Marker(NamedTuple):
         """Generate a marker object using the data from april_vision's Marker object."""
         if marker.rvec is None or marker.tvec is None:
             raise ValueError("Marker lacks pose information")
+
+        from april_vision import Orientation as AprilOrientation
 
         _cartesian = cls._standardise_tvec(marker.tvec.flatten())
         _orientation = AprilOrientation.from_rvec_matrix(marker.rvec)

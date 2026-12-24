@@ -204,7 +204,7 @@ def test_i2c_error_is_an_oserror():
 @pytest.fixture
 def servo_driver(bus, monkeypatch):
     registered = []
-    monkeypatch.setattr(atexit, 'register', registered.append)
+    monkeypatch.setattr('sr.robot3.i2c.at_exit', registered.append)
     driver = ServoDriver(bus.device(0x40), sleep=lambda secs: None)
     return driver, registered
 
@@ -750,6 +750,7 @@ def test_servo_driver_needs_both_pins(wires, pins):
 def test_bus_pins_are_released_when_code_ends(wires, monkeypatch):
     registered = []
     monkeypatch.setattr(atexit, 'register', registered.append)
+    monkeypatch.setattr('sr.robot3.i2c.at_exit', registered.append)
     chip = FakeChip(0x40)
     wires.add_bus(23, 24, [chip])
     pi = wire_pi(wires)

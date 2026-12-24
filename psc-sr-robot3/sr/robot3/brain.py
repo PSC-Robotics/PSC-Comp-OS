@@ -17,10 +17,11 @@ from .i2c import (
     DEFAULT_SERVO_DRIVER_ADDRESS, SERVO_DRIVER_USER,
     I2CBus, ServoDriver, SoftwareI2CBus,
 )
-from .leds import STATUS_CONFIG, BrainLED
+from .leds import BrainLED
 from .logging import log_to_debug
 from .pin_motors import BrainStepper, DCMotor, register_driven_pins
 from .start_button import BrainStartButton
+from .utils import STATUS_CONFIG
 
 if sys.version_info >= (3, 11):
     import tomllib

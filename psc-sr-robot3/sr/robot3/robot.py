@@ -57,7 +57,8 @@ class Robot(metaclass=FinalMeta):
     :param wait_for_start: Wait in the constructor until the start button is pressed,
         defaults to True
     :param trace_logging: Enable trace level logging to the console, defaults to False
-    :param ignored_arduinos: A list of Arduino serial numbers to avoid connecting to
+    :param ignored_arduinos: A list of names of Arduinos to avoid connecting to, as in
+        ``robot.arduinos``
     :param manual_boards: A dictionary of board types to a list of serial port paths
         to allow for connecting to boards that are not automatically detected, defaults to None
     :param raw_ports: A list of serial number, baudrate tuples to try connecting to.
@@ -420,9 +421,11 @@ class Robot(metaclass=FinalMeta):
         """
         Access the Arduinos connected to the robot.
 
-        These are indexed by their serial number.
+        These are indexed by their USB serial number. Many cheaper Arduinos don't have a
+        serial number of their own, so they're indexed by the USB port they're plugged
+        into, such as ``usb-1-1.2``. Keep them in the same port to keep the same name.
 
-        :return: A mapping of serial numbers to Arduinos
+        :return: A mapping of names to Arduinos
         """
         return self._arduinos
 
@@ -436,6 +439,12 @@ class Robot(metaclass=FinalMeta):
         :return: The Arduino object
         :raises RuntimeError: If there is not exactly one Arduino connected
         """
+        if len(self._arduinos) > 1:
+            names = ", ".join(self._arduinos)
+            raise RuntimeError(
+                f"There are {len(self._arduinos)} Arduinos: {names}. "
+                "Choose one with robot.arduinos[\"name\"], using one of those names."
+            )
         return singular(self._arduinos)
 
     @property

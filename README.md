@@ -52,9 +52,9 @@ drives for calibrations matching the connected cameras, and imports any the
 robot doesn't have (a replaced calibration is kept in `replaced/`).
 
 Calibrations are saved in `/var/lib/psc-robotics/calibrations`, one per camera
-model (USB ID), so identical cameras share one. Robot programs find them through
-`OPENCV_CALIBRATIONS` and use them the next time they start. Saved calibrations
-can be downloaded from the dialog.
+model (USB ID), so identical cameras share one. Robot code uses them the next time it
+starts, including code run by hand over SSH. Saved calibrations can be downloaded from
+the dialog.
 
 The Logitech calibrations bundled with `april_vision` appear as built-in,
 read-only cameras in the calibration dialog. To provide team calibrations on a code USB,
@@ -172,8 +172,9 @@ a state more than 5 seconds old or from another boot as unknown (not pressed), a
 ignores the press that started the code.
 
 The Student Robotics `kchd` and `boot_40` services are not installed because
-they drive the KCH hat's pins, and robot code runs with `SR_KCH_HAT=0` so the
-API leaves those pins alone.
+they drive the KCH hat's pins. The API leaves those pins alone on a PSC robot, which it
+recognises by `/etc/psc-status.toml`, even when code is run by hand over SSH. Set
+`SR_KCH_HAT` to 1 or 0 to override this.
 
 ```sh
 systemctl status psc-statusd

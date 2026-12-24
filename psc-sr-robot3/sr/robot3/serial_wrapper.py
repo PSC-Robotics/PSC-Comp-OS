@@ -18,6 +18,7 @@ import serial
 
 from .exceptions import BoardDisconnectionError
 from .logging import TRACE
+from .stopping import check_not_stopping
 from .utils import IN_SIMULATOR, BoardIdentity
 
 logger = logging.getLogger(__name__)
@@ -144,6 +145,7 @@ class SerialWrapper:
         :return: The response from the board with the trailing endline character removed.
         """
         with self._lock:
+            check_not_stopping()
             if not self.serial.is_open:
                 if not self._connect():
                     # If the serial port cannot be opened raise an error,

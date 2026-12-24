@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import logging
-from pathlib import Path
 from typing import Optional, Sequence, Union
 
 from .logging import log_to_debug
@@ -12,7 +11,6 @@ from .mqtt import MQTTClient
 LOGGER = logging.getLogger(__name__)
 
 LEDS_TOPIC = 'psc/leds'
-STATUS_CONFIG = Path('/etc/psc-status.toml')
 
 Colour = Sequence[Union[int, bool]]
 RGB = tuple[int, int, int]

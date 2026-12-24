@@ -1,4 +1,3 @@
-import atexit
 import json
 import types
 from pathlib import Path
@@ -219,7 +218,6 @@ def test_arduino_dc_motor_sets_pwm(monkeypatch) -> None:
     motor.power = BRAKE
     assert arduino.dc_motor(9, 10) is motor
     arduino._stop_dc_motors()
-    atexit.unregister(arduino._stop_dc_motors)
 
     assert serial.request_index == len(serial.responses)
 
@@ -268,7 +266,6 @@ def test_arduino_servo_sends_pulses(monkeypatch) -> None:
     assert servo.position is None
     assert arduino.servo(9) is servo
     arduino._stop_servos()
-    atexit.unregister(arduino._stop_servos)
     assert serial.request_index == len(serial.responses)
 
 
@@ -292,7 +289,6 @@ def test_arduino_servo_checks(monkeypatch) -> None:
     serial._add_responses([("ej1500", "NACK:Too many servos")])
     with pytest.raises(RuntimeError, match="Too many servos"):
         arduino.servo(9).position = 0
-    atexit.unregister(arduino._stop_servos)
 
 
 def test_arduino_servo_after_dc_motor_on_timer_pins(monkeypatch) -> None:
@@ -301,7 +297,6 @@ def test_arduino_servo_after_dc_motor_on_timer_pins(monkeypatch) -> None:
     arduino.dc_motor(9, 10)
     with pytest.raises(ValueError, match="pins 9 and 10"):
         arduino.servo(3)
-    atexit.unregister(arduino._stop_dc_motors)
 
 
 def test_esp32_servos_and_dc_motors_share_no_timer(monkeypatch) -> None:
@@ -316,6 +311,4 @@ def test_esp32_servos_and_dc_motors_share_no_timer(monkeypatch) -> None:
     arduino.dc_motor(9, 10)
     with pytest.raises(ValueError, match="Invalid in1 pin"):
         arduino.dc_motor(11, 5)
-    atexit.unregister(arduino._stop_servos)
-    atexit.unregister(arduino._stop_dc_motors)
     assert serial.request_index == len(serial.responses)

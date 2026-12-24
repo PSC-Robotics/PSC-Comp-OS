@@ -1,4 +1,8 @@
+import json
+import os
+import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -224,3 +228,42 @@ def test_frames_are_labelled_with_their_camera(monkeypatch) -> None:
         ("camera/annotated", {"extra": {"camera": "back"}}),
         ("camera/annotated", {"extra": {"camera": "front"}}),
     ]
+
+
+@pytest.mark.parametrize(("psc_robot", "env", "expected"), [
+    # Started by hand on a robot, such as over SSH: the current folder still comes first
+    (True, None, ['.', 'saved', 'package', 'april_vision']),
+    # Started by the robot, from a code USB
+    (True, camera.SAVED_CALIBRATIONS, ['saved', 'package', 'april_vision']),
+    # On a computer
+    (False, None, ['.', 'package', 'april_vision']),
+])
+def test_saved_calibrations_are_found_however_code_is_started(
+    psc_robot, env, expected,
+) -> None:
+    """The folders are chosen on import, so import the library in a new process."""
+    environment = {k: v for k, v in os.environ.items() if k != 'OPENCV_CALIBRATIONS'}
+    environment['PYTHONPATH'] = str(Path(__file__).parent.parent)
+    if env is not None:
+        environment['OPENCV_CALIBRATIONS'] = env
+    code = f"""
+import json
+from pathlib import Path
+exists = Path.exists
+Path.exists = lambda path, **kwargs: (
+    {psc_robot} if path == Path('/etc/psc-status.toml') else exists(path, **kwargs))
+from sr.robot3 import camera
+print(json.dumps(camera.robot_calibrations))
+"""
+    output = subprocess.run(
+        [sys.executable, '-c', code], env=environment, capture_output=True, text=True,
+        check=True).stdout
+
+    def name(location: str) -> str:
+        if location == camera.SAVED_CALIBRATIONS:
+            return 'saved'
+        if 'april_vision' in location:
+            return 'april_vision'
+        return 'package' if location.endswith('calibrations') else location
+
+    assert [name(location) for location in json.loads(output)] == expected

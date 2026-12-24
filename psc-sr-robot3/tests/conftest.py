@@ -25,6 +25,12 @@ def pytest_runtest_setup(item):
             pytest.skip("test requires physical boards connected and --hardware")
 
 
+@pytest.fixture(autouse=True)
+def no_arduino_exit_handlers(monkeypatch):
+    """The mock serial wrapper has no replies for the commands Arduinos send at exit."""
+    monkeypatch.setattr('sr.robot3.arduino.at_exit', lambda handler: None)
+
+
 class MockSerialWrapper:
     """
     A class that mocks the sr.robot3.serial_wrapper.SerialWrapper class.

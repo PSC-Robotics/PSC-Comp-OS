@@ -1,5 +1,4 @@
 """Functions for killing the robot after a certain amount of time."""
-import atexit
 import logging
 import os
 import signal
@@ -7,6 +6,8 @@ import sys
 from threading import Timer
 from types import FrameType
 from typing import Optional
+
+from .stopping import at_exit, stop_if_still_running
 
 logger = logging.getLogger(__name__)
 
@@ -39,16 +40,17 @@ def timeout_handler(signal_type: int, stack_frame: Optional[FrameType]) -> None:
         # Allow 2 seconds for the process to exit cleanly before killing it
         signal.alarm(2)
         logger.info(TIMEOUT_MESSAGE)
+        at_exit()
         # Exit cleanly
         exit(0)
     else:
-        # The process didn't exit cleanly, so first call the cleanup handlers
-        # and use an unhanded alarm to force python to exit with a core dump
+        # The process didn't exit cleanly, so call the cleanup handlers for it, then
+        # use an unhandled alarm to force python to exit
         signal.signal(signal.SIGALRM, signal.SIG_DFL)
         signal.alarm(2)  # Allow 2 seconds for cleanup
 
-        atexit._run_exitfuncs()
-        exit(0)
+        stop_if_still_running(
+            delay=0, end_process=lambda: os.kill(os.getpid(), signal.SIGALRM))
 
 
 def win_timeout_handler() -> None:

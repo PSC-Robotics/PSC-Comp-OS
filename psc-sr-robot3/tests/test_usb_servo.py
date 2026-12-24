@@ -87,7 +87,7 @@ class FakeCP2112:
 @pytest.fixture(autouse=True)
 def no_atexit(monkeypatch):
     monkeypatch.setattr("sr.robot3.usb_servo.atexit.register", lambda *args: None)
-    monkeypatch.setattr("sr.robot3.i2c.atexit.register", lambda *args: None)
+    monkeypatch.setattr("sr.robot3.i2c.at_exit", lambda *args: None)
 
 
 def boards_for(*adapters):

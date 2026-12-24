@@ -1,16 +1,17 @@
 """The Arduino module provides an interface to the Arduino firmware."""
 from __future__ import annotations
 
-import atexit
 import logging
 import threading
 import time
 import warnings
+from collections import Counter
 from enum import Enum, IntEnum
 from types import MappingProxyType
-from typing import Optional
+from typing import Optional, Sequence
 
 from serial.tools.list_ports import comports
+from serial.tools.list_ports_common import ListPortInfo
 
 from .exceptions import I2CError, IncorrectBoardError
 from .i2c import (
@@ -21,6 +22,7 @@ from .logging import log_to_debug
 from .motor_board import MotorPower
 from .pin_motors import NEEDS_FIRMWARE_8, DCMotor, Stepper
 from .serial_wrapper import SerialWrapper
+from .stopping import at_exit
 from .utils import (
     IN_SIMULATOR, Board, BoardIdentity, float_bounds_check,
     get_simulator_boards, get_USB_identity, map_to_float, map_to_int,
@@ -133,6 +135,28 @@ DIGITAL_WRITE_MODES = {GPIOPinMode.OUTPUT}
 ANALOG_READ_MODES = {GPIOPinMode.INPUT}
 
 
+def _arduino_names(ports: Sequence[ListPortInfo]) -> list[str]:
+    """
+    The name of the Arduino on each port, used in ``Robot.arduinos``.
+
+    It's the board's USB serial number. Many cheaper boards don't have one, or all have
+    the same one, so those are named after the USB port they're plugged into, as cameras
+    are: ``usb-1-1.2``. They keep that name while they stay in that port.
+    """
+    serials = [get_USB_identity(port).asset_tag for port in ports]
+    counts = Counter(serials)
+    names = []
+    for port, serial_number in zip(ports, serials):
+        if serial_number and counts[serial_number] == 1:
+            names.append(serial_number)
+        elif location := getattr(port, 'location', None):
+            # The location can end with the USB interface: 1-1.2:1.0
+            names.append(f"usb-{location.split(':')[0]}")
+        else:
+            names.append(port.device)
+    return names
+
+
 class Arduino(Board):
     """
     The Arduino board interface.
@@ -207,6 +231,7 @@ class Arduino(Board):
         self._servo_timer_pins: tuple[int, ...] = SERVO_TIMER_PINS
         if self._firmware_version() >= BOARD_NAME_FW_VERSION:
             self._read_board_pins(analog_reference)
+        at_exit(self._release_outputs)
 
     def _read_board_pins(self, analog_reference: float) -> None:
         """
@@ -334,8 +359,8 @@ class Arduino(Board):
 
         :param manual_boards: A list of manually specified board port strings,
             defaults to None
-        :param ignored_serials: A list of serial number to ignore during board discovery
-        :return: A mapping of board serial numbers to Arduinos
+        :param ignored_serials: The names of Arduinos to ignore during board discovery
+        :return: A mapping of names, from _arduino_names, to Arduinos
         """
         if IN_SIMULATOR:
             return cls._get_simulator_boards()
@@ -343,18 +368,21 @@ class Arduino(Board):
         boards = {}
         if ignored_serials is None:
             ignored_serials = []
-        serial_ports = comports()
-        for port in serial_ports:
-            if (port.vid, port.pid) in SUPPORTED_VID_PIDS or port.vid in SUPPORTED_VIDS:
-                # Create board identity from USB port info
-                initial_identity = get_USB_identity(port)
-                if initial_identity.asset_tag in ignored_serials:
-                    continue
+        ports = [
+            port for port in comports()
+            if (port.vid, port.pid) in SUPPORTED_VID_PIDS or port.vid in SUPPORTED_VIDS
+        ]
+        for port, name in zip(ports, _arduino_names(ports)):
+            # Create board identity from USB port info
+            initial_identity = get_USB_identity(port)
+            if {initial_identity.asset_tag, name} & set(ignored_serials):
+                continue
+            initial_identity = initial_identity._replace(asset_tag=name)
 
-                if (board := cls._get_valid_board(port.device, initial_identity)) is None:
-                    continue
+            if (board := cls._get_valid_board(port.device, initial_identity)) is None:
+                continue
 
-                boards[board._identity.asset_tag] = board
+            boards[board._identity.asset_tag] = board
 
         # Add any manually specified boards
         if isinstance(manual_boards, list):
@@ -376,7 +404,9 @@ class Arduino(Board):
         """
         Get the identity of the board.
 
-        The asset tag of the board is the serial number from the USB descriptor.
+        The asset tag of the board is its name in ``Robot.arduinos``: the serial number
+        from the USB descriptor, or the USB port it's plugged into if it has no serial
+        number of its own.
 
         :return: The identity of the board.
         """
@@ -571,6 +601,19 @@ class Arduino(Board):
         for pin in pins:
             self._claims[pin] = key
 
+    def _release_outputs(self) -> None:
+        """
+        Make the pins set as outputs inputs again while exiting, as the brain board's
+        are, so nothing is left driven. Registered as an exit handler.
+        """
+        for pin in self._pins:
+            if pin._mode == GPIOPinMode.OUTPUT:
+                try:
+                    pin.mode = GPIOPinMode.INPUT
+                except Exception:
+                    logger.warning(f"Failed to turn off the output pins of {self!r}.")
+                    return
+
     def _set_duty(self, pin: int, duty: float) -> None:
         response = self._serial.query(
             f"{PWM_COMMAND}{self.map_pin_number(pin)}{round(duty * 255):03d}", endl=ENDLINE)
@@ -614,7 +657,7 @@ class Arduino(Board):
                     "update its firmware"
                 )
             if not any(isinstance(motor, DCMotor) for motor in self._motors.values()):
-                atexit.register(self._stop_dc_motors)
+                at_exit(self._stop_dc_motors)
 
             def set_inputs(in1: float, in2: float) -> None:
                 self._set_duty(in1_pin, in1)
@@ -667,7 +710,7 @@ class Arduino(Board):
                 del self._claims[step_pin], self._claims[direction_pin]
                 raise
             if sum(isinstance(m, ArduinoStepper) for m in self._motors.values()) == 1:
-                atexit.register(self._stop_steppers)
+                at_exit(self._stop_steppers)
         elif key not in self._motors:
             if acceleration is not None:
                 Stepper._check_acceleration(acceleration)
@@ -762,7 +805,7 @@ class Arduino(Board):
                     f"Servos need Arduino firmware version {SERVO_FW_VERSION} or later; "
                     "update its firmware")
             if not any(isinstance(motor, ArduinoServo) for motor in self._motors.values()):
-                atexit.register(self._stop_servos)
+                at_exit(self._stop_servos)
             self._motors[key] = ArduinoServo(self, pin)
         return self._motors[key]  # type: ignore[return-value]
 
