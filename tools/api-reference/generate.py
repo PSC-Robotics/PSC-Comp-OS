@@ -330,7 +330,7 @@ EXTRA_WAYS = {'BusServo': [('robot.bus_servo_adapter.servos[1]', 'BusServoAdapte
               'Gamepad': [('robot.gamepads[1]', 'Robot.gamepads', 'second player, in the order they connected')],
               'RawSerialDevice': [('Robot(raw_ports=[("1234567890", 115200)])', 'Robot.__init__', 'serial number and baud rate, as a tuple')],
               'ServoPorts': [('robot.servo_board.servos', 'USBServoBoard.servos', '')]}
-NOTE = {('Robot', 'arduinos'): 'by serial number', ('Robot', 'servo_boards'): 'by serial number',
+NOTE = {('Robot', 'arduinos'): 'by serial number or USB port', ('Robot', 'servo_boards'): 'by serial number',
         ('Robot', 'cameras'): 'by serial number or USB port', ('Robot', 'bus_servo_adapters'): 'by serial number, or "gpio"',
         ('Robot', 'raw_serial_devices'): 'by serial number', ('Robot', 'gamepads'): 'first player'}
 
@@ -493,7 +493,7 @@ page = f'''<!DOCTYPE html>
 <main>
 <h2 id="conventions">Conventions</h2>
 <p>All names are imported from <code>sr.robot3</code>. <code>robot</code> is the object returned by <code>Robot()</code>. Pin numbers on the brain board are BCM GPIO numbers. Distances are in millimetres, angles in radians, times in seconds and pulse widths in microseconds unless a description says otherwise.</p>
-<p>A property marked <i>read and write</i> can be assigned; <i>read only</i> raises <code>AttributeError</code> when assigned. Parameters marked <i>keyword only</i> must be passed by name. Where a class is reached through a mapping, such as <code>robot.arduinos</code>, the key is the board's serial number.</p>
+<p>A property marked <i>read and write</i> can be assigned; <i>read only</i> raises <code>AttributeError</code> when assigned. Parameters marked <i>keyword only</i> must be passed by name. Where a class is reached through a mapping, such as <code>robot.arduinos</code>, the key is the board's serial number. An Arduino or camera without its own serial number uses its USB port instead, such as <code>usb-1-1.2</code>.</p>
 <p>For worked examples see the <a href="https://docs.psc-robotics.uk/doc/programming-Q3g70AUFay">Programming</a> pages of the PSC Robotics docs.</p>
 <h2 id="objects">Getting each object</h2>
 <p>Robot code never calls these classes' constructors. Each object is created or fetched through <code>robot</code>, as below, and can be stored in a variable with any name, such as <code>left_motor</code> and <code>right_motor</code>. Calling a method that creates an object again with the same pins returns the same object. Follow <i>arguments</i> for every argument the method takes.</p>
